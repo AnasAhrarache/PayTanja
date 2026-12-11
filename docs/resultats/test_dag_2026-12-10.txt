@@ -5,7 +5,7 @@ Silver 2026-12-10 : 43200 transactions
   tâche bronze_vers_silver -> success
   tâche controle_qualite -> success
   tâche silver_vers_gold -> success
-EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "42491f6a22d6420a", "snapshot_kpi": 2581666748417484543, "snapshot_moyenne": 9174806158619048769}
+EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "93f6209d56228157", "snapshot_kpi": 1054807841956869854, "snapshot_moyenne": 2565908881928047542}
 ### Exécution 2 (même jour)
 Contrôle qualité OK le 2026-12-10 [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
 Gold 2026-12-10 : 6 lignes KPI, 500 cartes avec une moyenne [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
@@ -13,7 +13,7 @@ Silver 2026-12-10 : 43200 transactions
   tâche bronze_vers_silver -> success
   tâche controle_qualite -> success
   tâche silver_vers_gold -> success
-EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "42491f6a22d6420a", "snapshot_kpi": 6046793462599934198, "snapshot_moyenne": 8609812272529626606}
+EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "93f6209d56228157", "snapshot_kpi": 8274810590240472593, "snapshot_moyenne": 9026238306549800310}
 IDEMPOTENCE : OK (contenu identique)
 ### Injection de lignes invalides en Bronze puis exécution 3
 2 transactions invalides insérées en Bronze pour le 2026-12-10.
@@ -22,7 +22,7 @@ Silver 2026-12-10 : 43202 transactions
   tâche bronze_vers_silver -> success
   tâche controle_qualite -> failed
   tâche silver_vers_gold -> upstream_failed
-EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43202, "silver": "c64c68e11f064303", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "42491f6a22d6420a", "snapshot_kpi": 6046793462599934198, "snapshot_moyenne": 8609812272529626606}
+EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43202, "silver": "c64c68e11f064303", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "93f6209d56228157", "snapshot_kpi": 8274810590240472593, "snapshot_moyenne": 9026238306549800310}
 CONTRÔLE BLOQUANT : OK (Gold inchangé, même snapshot)
 ### Retrait des lignes invalides et exécution 4 (retour à l'état sain)
 Lignes invalides retirées de Bronze.
@@ -32,5 +32,5 @@ Silver 2026-12-10 : 43200 transactions
   tâche bronze_vers_silver -> success
   tâche controle_qualite -> success
   tâche silver_vers_gold -> success
-EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "42491f6a22d6420a", "snapshot_kpi": 6029538521168286592, "snapshot_moyenne": 8840865109013315423}
+EMPREINTE {"jour": "2026-12-10", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "c310966dc4ea5a34", "gold_moyenne_lignes": 500, "gold_moyenne": "93f6209d56228157", "snapshot_kpi": 1999917469836222436, "snapshot_moyenne": 2668325009025799055}
 RETOUR À L'ÉTAT SAIN : OK

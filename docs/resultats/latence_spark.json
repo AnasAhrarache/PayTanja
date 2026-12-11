@@ -1,0 +1,69 @@
+{
+  "topic": "alertes",
+  "duree_s": 180,
+  "mesure_le": "2026-12-11T16:10:45.550781+00:00",
+  "definition": "CreateTime(alerte) - CreateTime(transaction), même horloge noyau",
+  "latence_kafka_a_kafka": {
+    "n": 335,
+    "p50_ms": 2502,
+    "p95_ms": 3609,
+    "p99_ms": 4358,
+    "min_ms": 1222,
+    "max_ms": 4871,
+    "moyenne_ms": 2529,
+    "part_sous_5s": 1.0
+  },
+  "latence_event_time_a_reception": {
+    "n": 343,
+    "p50_ms": 2512,
+    "p95_ms": 3639,
+    "p99_ms": 4372,
+    "min_ms": 1237,
+    "max_ms": 4881,
+    "moyenne_ms": 2547,
+    "part_sous_5s": 1.0
+  },
+  "alertes_sans_transaction_vue": 8,
+  "par_regle": {
+    "rafale": {
+      "n": 299,
+      "p50_ms": 2518,
+      "p95_ms": 3710,
+      "p99_ms": 4383,
+      "min_ms": 1222,
+      "max_ms": 4871,
+      "moyenne_ms": 2556,
+      "part_sous_5s": 1.0
+    },
+    "commercant_risque": {
+      "n": 14,
+      "p50_ms": 2169,
+      "p95_ms": 3083,
+      "p99_ms": 3089,
+      "min_ms": 1388,
+      "max_ms": 3091,
+      "moyenne_ms": 2258,
+      "part_sous_5s": 1.0
+    },
+    "montant_anormal": {
+      "n": 20,
+      "p50_ms": 2486,
+      "p95_ms": 3230,
+      "p99_ms": 3360,
+      "min_ms": 1234,
+      "max_ms": 3393,
+      "moyenne_ms": 2365,
+      "part_sous_5s": 1.0
+    },
+    "voyage_impossible": {
+      "n": 2,
+      "p50_ms": 2154,
+      "p95_ms": 2310,
+      "p99_ms": 2324,
+      "min_ms": 1980,
+      "max_ms": 2327,
+      "moyenne_ms": 2154,
+      "part_sous_5s": 1.0
+    }
+  }
+}
