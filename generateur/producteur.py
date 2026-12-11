@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from confluent_kafka import Producer  # noqa: E402
 
+from commun.horloge import HorlogeMonotone  # noqa: E402
 from commun.pseudo import cle_depuis_env  # noqa: E402
 from generateur.simulation import Simulateur  # noqa: E402
 
@@ -52,11 +53,13 @@ class Envoi:
             self.stats["erreur"] += 1
             print("Échec de livraison :", err, flush=True)
 
-    def envoyer(self, tx: dict) -> None:
+    def envoyer(self, tx: dict, horodatage_ms: int | None = None) -> None:
+        # horodatage_ms : CreateTime du message, pris sur l'horloge filtrée (commun/horloge.py)
+        # plutôt que sur l'horloge murale brute de la VM, sujette à des sauts de +13 s.
         while True:
             try:
                 self.p.produce(TOPIC, key=tx["carte_id"], value=json.dumps(tx, ensure_ascii=False),
-                               callback=self.rapport)
+                               callback=self.rapport, timestamp=horodatage_ms or 0)
                 break
             except BufferError:                 # file locale pleine : on laisse partir des lots
                 self.p.poll(0.1)
@@ -84,31 +87,40 @@ def main() -> None:
     print(f"Producteur PayTanja -> {TOPIC} @ {BOOTSTRAP}, {tx_s} tx/s, "
           f"pseudonymisation={'oui' if sim.cle else 'non'}", flush=True)
     pas = 0.1
-    prochain = datetime.now(timezone.utc)
+    horloge = HorlogeMonotone()          # insensible aux sauts de l'horloge murale (voir commun/horloge.py)
+    prochain = horloge.maintenant()
     sim.tick(prochain, pas)
-    debut, dernier_log, envoyes_log = time.time(), time.time(), 0
+    debut, dernier_log, envoyes_log = time.monotonic(), time.monotonic(), 0
     try:
+        iter_max, retard_max = 0.0, 0.0
         while not arret["demande"]:
-            maintenant = datetime.now(timezone.utc)
+            t_iter = time.monotonic()
+            maintenant = horloge.maintenant()
             for tx in sim.prochaines(maintenant):
-                envoi.envoyer(tx)
+                envoi_dt = horloge.maintenant()
+                retard_max = max(retard_max, (envoi_dt - datetime.fromisoformat(
+                    tx["ts"].replace("Z", "+00:00"))).total_seconds())
+                envoi.envoyer(tx, int(envoi_dt.timestamp() * 1000))
             # planifie la tranche suivante dès que la précédente commence
             while (prochain - maintenant).total_seconds() < pas:
                 prochain += timedelta(seconds=pas)
                 sim.tick(prochain, pas)
-            if time.time() - dernier_log >= 10:
+            if time.monotonic() - dernier_log >= 10:
                 total = envoi.stats["ok"]
-                debit = (total - envoyes_log) / (time.time() - dernier_log)
+                debit = (total - envoyes_log) / (time.monotonic() - dernier_log)
                 print(f"[{maintenant:%H:%M:%S}] confirmés={total} erreurs={envoi.stats['erreur']} "
                       f"fraudes_tx={envoi.stats['fraudes']} débit={debit:.1f} tx/s "
-                      f"épisodes={sim.stats}", flush=True)
-                dernier_log, envoyes_log = time.time(), total
+                      f"épisodes={sim.stats} itération_max={iter_max:.3f}s "
+                      f"retard_envoi_max={retard_max:.3f}s", flush=True)
+                dernier_log, envoyes_log = time.monotonic(), total
+                iter_max, retard_max = 0.0, 0.0
             time.sleep(0.02)
+            iter_max = max(iter_max, time.monotonic() - t_iter)
     except KeyboardInterrupt:
         pass
     finally:
         envoi.p.flush(30)
-        duree = time.time() - debut
+        duree = time.monotonic() - debut
         print(f"Arrêt. {envoi.stats} en {duree:.0f} s "
               f"({envoi.stats['ok'] / max(duree, 1):.1f} tx/s), épisodes={sim.stats}", flush=True)
 

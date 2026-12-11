@@ -12,10 +12,10 @@ import argparse
 import os
 import sys
 import time
-from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from commun.horloge import HorlogeMonotone  # noqa: E402
 from commun.pseudo import cle_depuis_env, pseudonymiser  # noqa: E402
 from generateur.producteur import Envoi, creer_producteur  # noqa: E402
 from generateur.simulation import TYPES_FRAUDE, Simulateur  # noqa: E402
@@ -32,15 +32,16 @@ def main() -> None:
     sim = Simulateur(cle_pseudo=cle, tx_par_seconde=0, taux={}, delai_voyage_max_s=20)
     envoi = Envoi(creer_producteur())
     types = list(TYPES_FRAUDE) if args.type == "tous" else [args.type]
-    maintenant = datetime.now(timezone.utc)
+    horloge = HorlogeMonotone()
+    maintenant = horloge.maintenant()
     for t in types:
         for _ in range(args.nombre):
             scen = sim.injecter(t, maintenant, carte=args.carte)
             print(f"épisode {t} planifié : scenario_id={scen}"
                   + (f" carte={args.carte} -> {pseudonymiser(args.carte, cle)}" if args.carte else ""))
     while sim._file:
-        for tx in sim.prochaines(datetime.now(timezone.utc)):
-            envoi.envoyer(tx)
+        for tx in sim.prochaines(horloge.maintenant()):
+            envoi.envoyer(tx, int(horloge.maintenant().timestamp() * 1000))
             print(f"  envoyé {tx['ts']} {tx['type_fraude'] or 'légitime':18} carte={tx['carte_id']} "
                   f"{tx['montant']:>9.2f} MAD {tx['ville']:<10} {tx['commercant_id']} tx_id={tx['tx_id']}")
         time.sleep(0.05)
