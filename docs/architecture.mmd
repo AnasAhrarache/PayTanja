@@ -1,0 +1,21 @@
+flowchart LR
+    G["Générateur Python<br/>producteur.py (25 tx/s)<br/>pseudonymisation HMAC"] -->|"acks=all, idempotent<br/>clé = carte_id"| K[("Kafka : transactions<br/>6 partitions, RF 3")]
+    INJ["injecter.py<br/>(démo fraudes)"] --> K
+    K --> S1["Spark Structured Streaming<br/>requête detection (trigger 0 s)<br/>état par carte : rafale + voyage<br/>watermark 1 min, mode update"]
+    REF[("Iceberg Gold<br/>moyenne_carte")] -.->|"relue si nouveau snapshot<br/>(contrôle 1/min)"| S1
+    WL[["Liste de surveillance<br/>commercants_surveilles.csv"]] -.-> S1
+    S1 -->|"tx_id, regle, score,<br/>carte_id, ts"| KA[("Kafka : alertes<br/>RF 3")]
+    K --> S2["requête bronze<br/>(trigger 15 s)<br/>foreachBatch + MERGE"]
+    S2 -->|"MERGE ON tx_id"| B[("Iceberg Bronze<br/>transactions")]
+    S2 -->|"upsert"| C[("Cassandra cassandra-1<br/>transactions_par_carte<br/>20 dernières, TTL 7 j")]
+    KA --> S3["requête alertes_iceberg<br/>MERGE ON tx_id + regle"]
+    S3 --> BA[("Iceberg Bronze<br/>alertes")]
+    KA --> D["Tableau de bord<br/>Streamlit"]
+    K --> F["Flink SQL (bonus)<br/>rafale OVER"] --> KF[("Kafka : alertes_flink")]
+    B --> A["Airflow (DAG quotidien)"]
+    BA --> A
+    A --> SV[("Iceberg Silver<br/>transactions + indicateurs")] --> Q{"contrôle qualité<br/>bloquant"}
+    Q -->|OK| GD[("Iceberg Gold<br/>kpi_jour_ville<br/>moyenne_carte")]
+    Q -->|échec| STOP["Gold non publié"]
+    GD -.-> REF
+    SV --> EV["Évaluation Spark<br/>précision / rappel<br/>+ MLlib"]
