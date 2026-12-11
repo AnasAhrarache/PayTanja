@@ -1,0 +1,39 @@
+{
+  "topic": "alertes_flink",
+  "duree_s": 180,
+  "mesure_le": "2026-12-11T16:02:30.935420+00:00",
+  "definition": "CreateTime(alerte) - CreateTime(transaction), même horloge noyau",
+  "latence_kafka_a_kafka": {
+    "n": 779,
+    "p50_ms": 1708,
+    "p95_ms": 2237,
+    "p99_ms": 2478,
+    "min_ms": 1220,
+    "max_ms": 2725,
+    "moyenne_ms": 1747,
+    "part_sous_5s": 1.0
+  },
+  "latence_event_time_a_reception": {
+    "n": 780,
+    "p50_ms": 1722,
+    "p95_ms": 2255,
+    "p99_ms": 2487,
+    "min_ms": 1230,
+    "max_ms": 2747,
+    "moyenne_ms": 1762,
+    "part_sous_5s": 1.0
+  },
+  "alertes_sans_transaction_vue": 1,
+  "par_regle": {
+    "rafale": {
+      "n": 779,
+      "p50_ms": 1708,
+      "p95_ms": 2237,
+      "p99_ms": 2478,
+      "min_ms": 1220,
+      "max_ms": 2725,
+      "moyenne_ms": 1747,
+      "part_sous_5s": 1.0
+    }
+  }
+}
