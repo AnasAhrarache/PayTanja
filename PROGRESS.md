@@ -16,10 +16,10 @@
 ## Checklist finale (grille d'évaluation)
 
 - [x] Ingestion Kafka correcte : 6 partitions, RF 3, clé `carte_id`, acks=all, idempotence (2 pts)
-- [ ] 2 règles streaming en event time + watermark, correctes, alerte < 5 s mesurée (4 pts)
+- [x] 2 règles streaming en event time + watermark, correctes, alerte < 5 s mesurée (4 pts) — p95 3,9 s
 - [ ] Modélisation Cassandra (20 dernières) + RF/cohérence prod justifiés (2 pts)
 - [x] Iceberg Bronze + alertes sans doublon après redémarrage, prouvé par un test (2 pts) — `scripts/test_redemarrage.sh`, `docs/resultats/redemarrage.json`
-- [ ] DAG Airflow idempotent avec contrôle qualité bloquant, Gold complet (2 pts)
+- [x] DAG Airflow idempotent avec contrôle qualité bloquant, Gold complet (2 pts) — `scripts/test_dag.sh`, `docs/resultats/test_dag_2026-12-10.txt`
 - [ ] Précision/rappel par règle + analyse critique 10 lignes (2 pts)
 - [ ] Qualité du code, README français, installation une commande, reproductible (2 pts)
 - [ ] Rapport LaTeX (4 pts)
@@ -31,7 +31,7 @@
 
 - [x] Phase 1 — pile + topics + producteur + Bronze (MERGE) + Cassandra + test arrêt/redémarrage
 - [x] Phase 2 — règles obligatoires + topic `alertes` + table Iceberg alertes + latence
-- [ ] Phase 3 — DAG Airflow + contrôle qualité + Gold + rafraîchissement Gold + bootstrap
+- [x] Phase 3 — DAG Airflow + contrôle qualité + Gold + rafraîchissement Gold + bootstrap
 - [ ] Phase 4 — évaluation précision/rappel + analyse critique
 - [ ] Phase 5 — bonus
 - [ ] Phase 6 — README, schémas, rapport, script de démo
@@ -44,3 +44,5 @@
 - 2026-12-11 : phase 2 vérifiée — 4 règles, alertes Kafka + Iceberg (MERGE tx_id+regle). Latence Kafka->Kafka p50 2,4 s, p95 3,9 s, p99 4,7 s, 99,4 % < 5 s (trigger 0 s, état mémoire 4 partitions, alertes construites sur le driver).
 - PROBLÈME MACHINE : horloge Windows +13,175 s vs NTP, service w32time arrêté -> sauts d'horloge dans la VM Docker. Contourné par commun/horloge.py + trigger 0 s. À signaler à l'utilisateur (correctif : `Start-Service w32time; w32tm /resync` en admin).
 - Constat rafale : ~1,9 alerte/s de faux positifs (Poisson λ=2,4 tx/min/carte, imposé par 20 tx/s et 500 cartes) -> analyse critique.
+- 2026-12-11 : phase 3 vérifiée — DAG : 2 exécutions → empreintes identiques (après passage des sommes/moyennes Gold en decimal(18,2) : le double donnait des moyennes différentes au dernier bit) ; erreurs injectées → controle_qualite failed, silver_vers_gold upstream_failed, Gold même snapshot ; retrait → retour à l'état sain. LEÇON : ne jamais modifier un script bash pendant qu'il s'exécute.
+- 2026-12-11 : LaTeX : MiKTeX inscrit au registre mais fichiers absents → compilation du rapport dans un conteneur texlive/texlive.
