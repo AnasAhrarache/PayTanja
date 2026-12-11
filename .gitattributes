@@ -1,0 +1,10 @@
+# Fins de ligne : LF partout (les scripts tournent dans des conteneurs Linux),
+# sauf les scripts PowerShell/batch qui restent en CRLF pour Windows.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary
+*.jar binary
