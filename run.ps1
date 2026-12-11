@@ -8,7 +8,14 @@ param([Parameter(Position = 0)][string]$Commande = "help",
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
-function Invoke-Dc { docker compose @args; if ($LASTEXITCODE -ne 0) { throw "docker compose $args a échoué" } }
+# Windows PowerShell 5.1 : si la sortie est redirigée (*> fichier), chaque ligne écrite par docker
+# sur stderr (simple progression) devient une erreur ; avec "Stop", le script s'arrêterait.
+# On juge donc la réussite au code de sortie uniquement.
+function Invoke-Dc {
+    $ErrorActionPreference = "Continue"
+    docker compose @args
+    if ($LASTEXITCODE -ne 0) { throw "docker compose $args a échoué (code $LASTEXITCODE)" }
+}
 
 function Initialize-Env {
     if (-not (Test-Path -LiteralPath ".env")) {
