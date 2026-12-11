@@ -50,6 +50,7 @@ x-paytanja-env: &paytanja-env
   PSEUDO_ACTIF: ${PSEUDO_ACTIF:-1}
   PSEUDO_CLE: ${PSEUDO_CLE:-}
   TZ: UTC
+  PYTHONWARNINGS: "ignore::FutureWarning"
 
 x-spark-common: &spark-common
   image: paytanja-spark:1.0
@@ -126,7 +127,7 @@ services:
     profiles: ["cassandra"]
     container_name: cassandra-1
     ports: ["9042:9042"]
-    mem_limit: 1536m
+    mem_limit: 1792m
     environment: *cassandra-env
     healthcheck: *cassandra-health
 
@@ -169,9 +170,9 @@ services:
     <<: *spark-common
     profiles: ["streaming"]
     container_name: spark-streaming
-    mem_limit: 2g
+    mem_limit: 2560m
     ports: ["4040:4040"]
-    command: ["spark-submit", "--driver-memory", "1200m", "/opt/paytanja/streaming/app.py"]
+    command: ["spark-submit", "--driver-memory", "1g", "/opt/paytanja/streaming/app.py"]
     restart: "no"
 
   # Conteneur à usage ponctuel : bootstrap, vérifications, évaluation, tests
