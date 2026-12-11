@@ -1,0 +1,30 @@
+% Fichier généré par rapport/generer_valeurs.py, ne pas modifier.
+\begin{table}[h]\centering\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+Règle & VP & FP & FN & Préc. stricte & Préc. large & Rappel tx & Rappel épisodes \\
+\midrule
+Montant anormal & 306 & 9 & 2 & 97{,}1\,\% & 97{,}1\,\% & 99{,}4\,\% & 99{,}4\,\% (306/308) \\
+Rafale & 54 & 5\,443 & 509 & 1{,}0\,\% & 1{,}6\,\% & 9{,}6\,\% & 73{,}2\,\% (52/71) \\
+Voyage impossible & 78 & 4 & 6 & 95{,}1\,\% & 95{,}1\,\% & 92{,}9\,\% & 92{,}9\,\% (78/84) \\
+Commerçant à risque & 143 & 73 & 1 & 66{,}2\,\% & 67{,}1\,\% & 99{,}3\,\% & 99{,}3\,\% (143/144) \\
+\midrule
+Toutes règles & 583 & 5\,489 & 516 & \multicolumn{2}{c}{9{,}6\,\%} & 53{,}0\,\% & -- \\
+\bottomrule
+\end{tabular}
+\caption{Précision et rappel par règle (82\,088 transactions, 1\,099 frauduleuses)}
+\end{table}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{rrrr}
+\toprule
+Seuil (plus de $n$ tx/min) & Tx au-dessus & Précision (tx) & Rappel (épisodes) \\
+\midrule
+5 & 15\,986 & 2{,}8\,\% & 100{,}0\,\% \\
+6 & 7\,712 & 5{,}0\,\% & 100{,}0\,\% \\
+8 & 1\,456 & 16{,}8\,\% & 95{,}8\,\% \\
+10 & 372 & 31{,}2\,\% & 71{,}8\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Sensibilité de la règle rafale au seuil (recalcul en batch sur Silver)}
+\end{table}

@@ -1,0 +1,27 @@
+% Textes rédigés à la main (les chiffres restent dans valeurs.tex et evaluation.tex).
+\newcommand{\BinomeNom}{[nom du binôme --- à compléter]}
+
+\newcommand{\AnalyseCritique}{%
+Trois règles sur quatre se comportent bien : montant anormal, voyage impossible et commerçant à risque dépassent toutes 90\,\% de rappel par épisode. Le point faible est la règle \textbf{rafale}.
+
+\begin{itemize}
+  \item \textbf{La rafale déclenche surtout sur du trafic normal.} Pour atteindre 25~tx/s avec 500 cartes, le générateur produit environ 3~transactions par minute et par carte. Avec des arrivées poissonniennes, dépasser 5~transactions en une minute arrive alors très souvent par hasard. La quasi-totalité des alertes rafale tombe donc sur des cartes légitimes. Le seuil de l'énoncé est réaliste pour une vraie carte, qui fait quelques paiements par jour, mais pas pour ce trafic. Le tableau de sensibilité montre le compromis : en relevant le seuil, la précision augmente nettement, au prix d'épisodes manqués.
+  \item \textbf{Le rappel de la rafale par transaction est faible par construction.} La règle n'émet qu'une alerte par épisode, sur la sixième transaction de la minute. Une rafale de 8~transactions plafonne donc à 1/8 de rappel par transaction. C'est le rappel par épisode qui compte pour la banque.
+  \item \textbf{Faux positifs « commerçant à risque ».} Quelques clients légitimes paient chez les commerçants surveillés. Une liste de surveillance donne donc des faux positifs inévitables ; il faudrait la combiner à d'autres signaux, ce que fait le score MLlib.
+  \item \textbf{Faux positifs « montant anormal ».} Les montants normaux suivent une loi exponentielle, dont la queue dépasse parfois 10~fois la moyenne.
+  \item \textbf{Fraudes manquées.} Ce sont surtout des cartes absentes de Gold (démarrage à froid) et des transactions arrivées après le watermark.
+  \item \textbf{Couplage des règles.} La précision \emph{large} est plus élevée que la stricte, car une alerte d'une règle tombe parfois sur une fraude d'un autre type. Pour la banque, c'est tout de même une fraude détectée.
+\end{itemize}
+
+Une amélioration naturelle serait de calculer un seuil de rafale \emph{par carte}, à partir de son rythme habituel. Ce rythme serait calculé dans Gold, comme la moyenne de montant.}
+
+\newcommand{\Limites}{%
+\begin{itemize}
+  \item \textbf{Alertes Kafka en « au moins une fois ».} Après une reprise, une même alerte peut être republiée sur le topic. La table Iceberg des alertes, elle, est dédoublonnée par \code{MERGE}, et un consommateur doit dédupliquer sur (\code{tx\_id}, \code{regle}).
+  \item \textbf{Collecte sur le driver.} Le lot de détection (quelques dizaines de lignes) est collecté sur le driver pour gagner en latence. Cette approche ne passerait pas à l'échelle d'une vraie banque ; il faudrait alors une jointure \code{broadcast} sur les exécuteurs.
+  \item \textbf{Données en retard.} Une transaction qui arrive plus d'une minute après le watermark est ignorée par les règles à état.
+  \item \textbf{Catalogue Iceberg \code{hadoop}.} Les commits concurrents (streaming et batch) entrent parfois en conflit. Nous avons dû cibler les \code{DELETE} sur une partition et prévoir des réessais.
+  \item \textbf{Concurrence entre batch et streaming sur 8~Go.} Pendant les jobs Airflow, le p50 de latence monte vers 4 à 5~s.
+  \item \textbf{Horloge.} Sur une machine Windows dont l'horloge n'est pas synchronisée, les sauts d'horloge de la VM faussent les horodatages. Notre filtre les masque, mais il faut resynchroniser l'hôte.
+  \item \textbf{Sécurité.} Le prototype n'a ni TLS, ni authentification, ni rotation de la clé de pseudonymisation.
+\end{itemize}}

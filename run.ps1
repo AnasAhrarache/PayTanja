@@ -54,6 +54,10 @@ switch ($Commande) {
     "stats" { docker stats --no-stream --format "table {{.Name}}`t{{.CPUPerc}}`t{{.MemUsage}}`t{{.MemPerc}}" | Tee-Object -FilePath docs/resultats/memoire.txt }
     "stop-streaming" { Invoke-Dc stop spark-streaming generateur }
     "start-streaming" { Invoke-Dc --profile streaming --profile generateur up -d }
+    "rapport" {
+        Invoke-Dc run --rm -T client python rapport/generer_valeurs.py
+        docker run --rm -v "${PWD}:/w" -w /w/rapport texlive/texlive:latest-medium latexmk -pdf -interaction=nonstopmode -halt-on-error rapport.tex
+    }
     "down" { Invoke-Dc --profile "*" down }
     "nettoyer" { Invoke-Dc --profile "*" down -v; Write-Host "Volumes (lakehouse, checkpoints, airflow) supprimés." }
     default {
@@ -61,7 +65,7 @@ switch ($Commande) {
 Commandes : up | bootstrap [jours] | fraudes [type] [carte] | alertes | cassandra [carte] |
             latence [s] | batch | dag [date] | test-dag [date] | evaluer [depuis] | mllib |
             redemarrage | doublons | tests | flink | stats | stop-streaming | start-streaming |
-            down | nettoyer
+            rapport | down | nettoyer
 "@
     }
 }

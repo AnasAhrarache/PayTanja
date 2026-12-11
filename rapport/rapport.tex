@@ -1,0 +1,385 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,breaklines=true,frame=single,
+        rulecolor=\color{gray!50},keywordstyle=\bfseries,showstringspaces=false,
+        literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {â}{{\^a}}1 {ç}{{\c c}}1
+                 {ù}{{\`u}}1 {ô}{{\^o}}1 {î}{{\^i}}1 {É}{{\'E}}1 {→}{{$\rightarrow$}}1}
+\usepackage{microtype}
+\setlength{\emergencystretch}{2em}
+\newcommand{\code}[1]{\texttt{#1}}
+
+% --------------------------------------------------------------------------
+% Valeurs mesurées (vérification finale, fichiers bruts dans docs/resultats/)
+% --------------------------------------------------------------------------
+\input{valeurs}
+\input{textes}
+
+\begin{document}
+
+% ------------------------------- Page de titre ----------------------------
+\begin{titlepage}
+\centering
+{\large Université Abdelmalek Essaâdi\\ Faculté des Sciences et Techniques de Tanger\par}
+\vspace{0.4cm}
+{\large Master Systèmes Informatiques, Big Data (SITBD)\par}
+\vspace{3cm}
+{\Huge\bfseries PayTanja\par}
+\vspace{0.5cm}
+{\LARGE Détection de fraude en temps réel\\ sur un flux de paiements\par}
+\vspace{1.5cm}
+{\large Mini-projet du module \emph{Big Data \& Clusters Distribués}\par}
+\vspace{3cm}
+{\large Réalisé par\par}
+\vspace{0.3cm}
+{\Large Anas Ahrarache\\[0.2cm] \BinomeNom\par}
+\vfill
+{\large Encadré par Pr. H. Zili\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% --------------------------------------------------------------------------
+\section{Introduction}
+
+PayTanja est l'application de paiement fictive utilisée tout au long du module. Nous en avons construit le système de détection de fraude, avec trois objectifs :
+\begin{itemize}
+  \item signaler un paiement suspect quelques secondes après qu'il a eu lieu ;
+  \item conserver un historique fiable et sans doublon, consultable pour l'audit ;
+  \item produire chaque jour des indicateurs pour le service des risques.
+\end{itemize}
+
+Le projet réutilise la pile du cours : Kafka en mode KRaft (chapitre~5), Spark Structured Streaming, Apache Iceberg, Cassandra (TP2) et Airflow (chapitre~8). Toutes les données sont générées. Le générateur injecte quatre types de fraude, dont il connaît la vérité terrain ; cela nous permet de mesurer la précision et le rappel de chaque règle.
+
+L'ensemble tourne sur un ordinateur portable Windows de 8~Go, dans des conteneurs Docker. Il s'installe avec une seule commande (\code{.\textbackslash run.ps1 up}). Le code, les scripts de test et les sorties brutes de nos mesures sont dans le dépôt :
+\url{https://github.com/AnasAhrarache/PayTanja}.
+
+% --------------------------------------------------------------------------
+\section{Architecture}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{../docs/architecture.png}
+  \caption{Architecture de PayTanja}
+\end{figure}
+
+Une transaction suit le chemin suivant :
+\begin{enumerate}
+  \item Le générateur pseudonymise l'identifiant de carte, puis publie la transaction dans le topic \code{transactions} avec la carte pour clé.
+  \item Un seul driver Spark exécute trois requêtes de streaming indépendantes, chacune avec son propre checkpoint :
+  \begin{itemize}
+    \item \code{detection} applique les règles et publie les alertes dans le topic \code{alertes} ;
+    \item \code{bronze} écrit les transactions dans la table Iceberg Bronze et dans Cassandra ;
+    \item \code{alertes\_iceberg} recopie le topic \code{alertes} dans une table Iceberg.
+  \end{itemize}
+  \item Chaque nuit, Airflow calcule Silver, contrôle la qualité, puis calcule Gold. La table Gold des montants moyens par carte sert ensuite de référence à la règle « montant anormal ».
+\end{enumerate}
+
+Nous avons séparé la détection des écritures Iceberg pour une raison simple : un commit Iceberg coûte 1 à 3~s. Placé dans la même requête, il retarderait chaque alerte d'autant.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lll}
+\toprule
+Composant & Version & Rôle \\
+\midrule
+Kafka (KRaft, 3 n\oe uds) & 4.4.0 & transport des transactions et des alertes \\
+Spark (PySpark) & 4.1.4 & détection en flux, traitements batch \\
+Apache Iceberg (catalogue \code{hadoop}) & 1.12.0 & lakehouse Bronze / Silver / Gold \\
+Cassandra & 5.0 & 20 dernières transactions d'une carte \\
+Airflow & 3.3.2 & orchestration du batch quotidien \\
+Streamlit / Flink & 1.41 / 1.20 & bonus : tableau de bord, comparaison de latence \\
+\bottomrule
+\end{tabular}
+\caption{Pile logicielle}
+\end{table}
+
+% --------------------------------------------------------------------------
+\section{Données et scénarios de fraude}
+
+Chaque transaction contient \code{tx\_id}, \code{carte\_id}, \code{montant}, \code{ville}, \code{lat}, \code{lon}, \code{commercant\_id} et \code{ts} (heure de l'événement), ainsi que trois champs d'évaluation : \code{fraude\_injectee}, \code{type\_fraude} et \code{scenario\_id}. Le job de détection retire explicitement ces trois champs avant d'appliquer les règles : la vérité terrain ne sert qu'à l'évaluation.
+
+Le générateur simule :
+\begin{itemize}
+  \item 500 cartes, chacune avec un profil : une ville de résidence et un montant habituel tiré selon une loi log-normale ;
+  \item 6 villes marocaines, avec les coordonnées de leur centre ;
+  \item 100 commerçants, dont 5 sur une liste de surveillance ;
+  \item un débit de 25 transactions par seconde.
+\end{itemize}
+
+\begin{table}[h]\centering\small
+\begin{tabularx}{\linewidth}{lXX}
+\toprule
+Règle & Scénario injecté & Condition de détection \\
+\midrule
+\code{montant\_anormal} & 1 paiement de 15 à 40 fois la moyenne de la carte & montant $>$ 10 $\times$ moyenne Gold \\
+\code{rafale} & 8 paiements en $\approx$ 20~s & plus de 5 transactions de la carte en 1~min \\
+\code{voyage\_impossible} & un paiement légitime, puis un paiement à plus de 300~km quelques minutes après & 2 villes à plus de 300~km en moins de 30~min (haversine) \\
+\code{commercant\_risque} & 1 paiement chez un commerçant surveillé & commerçant sur la liste \\
+\bottomrule
+\end{tabularx}
+\caption{Scénarios et règles (les deux dernières sont des bonus)}
+\end{table}
+
+% --------------------------------------------------------------------------
+\section{Ingestion : Kafka}
+
+Le topic \code{transactions} compte 6 partitions avec un facteur de réplication de~3. La clé de message est \code{carte\_id}.
+
+\paragraph{Clé de partitionnement.} Kafka ne garantit l'ordre qu'à l'intérieur d'une partition. Avec \code{carte\_id} pour clé, toutes les transactions d'une carte arrivent dans la même partition, dans l'ordre d'émission. C'est ce que demandent les règles à état (rafale, voyage).
+
+\paragraph{Nombre de partitions.} Six partitions permettent jusqu'à six consommateurs en parallèle, ce qui laisse de la marge au-delà de 25~tx/s. Augmenter ce nombre plus tard casserait l'association entre une carte et sa partition ; nous l'avons donc fixé dès le départ.
+
+\paragraph{Durabilité.} Le producteur du chapitre~5 utilise \code{acks=all} et \code{enable.idempotence=true}, et les topics imposent \code{min.insync.replicas=2}. Une écriture n'est acquittée que lorsque deux répliques l'ont reçue. La panne d'un broker ne fait donc perdre aucune donnée et n'interrompt pas les écritures. Un réessai du producteur ne crée pas de doublon, puisque chaque message porte un numéro de séquence.
+
+Le topic \code{alertes} a 3 partitions et un facteur de réplication de~3.
+
+% --------------------------------------------------------------------------
+\section{Détection en temps réel}
+
+\subsection{Event time et watermark}
+
+Toutes les règles raisonnent en \emph{event time}, c'est-à-dire sur la colonne \code{ts}. Un rejeu après une panne produit donc exactement les mêmes alertes. Nous avons fixé le watermark à 1~minute :
+\begin{itemize}
+  \item il borne l'attente des données en retard ;
+  \item il permet de purger l'état des cartes.
+\end{itemize}
+
+\subsection{Rafale et voyage impossible : un état par carte}
+
+Nous n'avons pas utilisé d'agrégation fenêtrée (\code{groupBy(window).count()}), pour deux raisons.
+\begin{enumerate}
+  \item En mode \code{append}, une fenêtre n'est émise qu'une fois que le watermark a dépassé sa fin. Il faut donc attendre au moins deux minutes, ce qui rend l'objectif de 5~s impossible.
+  \item Une agrégation produit un triplet (carte, fenêtre, compte) qui ne contient pas le \code{tx\_id}. Or l'alerte doit identifier la transaction.
+\end{enumerate}
+
+Nous utilisons \code{applyInPandasWithState} en mode \code{update}, avec un \code{EventTimeTimeout}. L'état de chaque carte contient ses transactions des 30 dernières minutes. La logique se trouve dans une fonction pure (\code{streaming/regles.py}), couverte par onze tests unitaires.
+
+\paragraph{Choix de la fenêtre.} Pour la rafale, nous ancrons la fenêtre sur chaque transaction : $(t-60\,\mathrm{s}, t]$. Comparons avec les deux alternatives classiques :
+\begin{itemize}
+  \item une fenêtre fixe (\emph{tumbling}) rate une rafale à cheval sur deux minutes : trois paiements à 12:00:50 et trois à 12:01:10 ne sont jamais six dans la même fenêtre ;
+  \item une fenêtre glissante à pas fixe (\emph{sliding}) signale la même rafale dans plusieurs fenêtres.
+\end{itemize}
+L'alerte porte le \code{tx\_id} de la sixième transaction. Nous n'en émettons qu'une par épisode : la règle reste silencieuse tant que la fenêtre reste au-dessus du seuil.
+
+Pour le voyage impossible, nous émettons au plus une alerte par carte et par période de 30~minutes.
+
+\subsection{Montant anormal : jointure flux--table statique}
+
+La moyenne de chaque carte provient de la table Iceberg \code{gold.moyenne\_carte}. Une table statique jointe à un flux n'est normalement lue qu'une seule fois. Pour prendre en compte le batch nocturne, le job vérifie chaque minute l'identifiant du dernier snapshot Iceberg de la table, et la relit s'il a changé. Il n'y a donc jamais besoin de redémarrer le job ; cela coûte une lecture de métadonnées par minute.
+
+Deux pièges subsistent :
+\begin{itemize}
+  \item \textbf{Démarrage à froid.} Une carte absente de Gold ne déclenche jamais d'alerte. L'installation génère donc trois jours d'historique sans fraude et exécute le batch une fois.
+  \item \textbf{Pollution de la moyenne.} Une fraude comptée dans la moyenne la gonfle, et masque ainsi les fraudes suivantes. Gold exclut donc les transactions qui ont déclenché une alerte \code{montant\_anormal}.
+\end{itemize}
+
+\subsection{Publication des alertes et latence}
+
+La requête \code{detection} enchaîne les micro-batchs sans délai (trigger à 0~s). Chaque micro-batch ne lance qu'un seul job Spark. Ce job met à jour l'état, puis collecte vers le driver les quelques dizaines de lignes du lot. Le driver applique ensuite les deux règles sans état et publie les alertes avec un producteur Kafka idempotent. Il vide ce producteur avant de valider le micro-batch.
+
+Nous avons aussi activé l'ordonnanceur \code{FAIR} : sans lui, les petits jobs de détection attendraient derrière les \code{MERGE} Iceberg des autres requêtes.
+
+Nous mesurons la latence comme l'écart entre l'horodatage Kafka de l'alerte et celui de la transaction, joints sur \code{tx\_id}. Les résultats sont au tableau~\ref{tab:latence}.
+
+% --------------------------------------------------------------------------
+\section{Stockage}
+
+\subsection{Iceberg : exactement une fois en effet}
+
+Après un arrêt brutal, Spark rejoue le dernier micro-batch non validé : la livraison est « au moins une fois ». La requête \code{bronze} écrit chaque lot avec \code{foreachBatch} et l'instruction suivante :
+\begin{lstlisting}[language=SQL]
+MERGE INTO lake.bronze.transactions t USING lot s
+ON t.tx_id = s.tx_id AND t.ts = s.ts AND t.ts BETWEEN <bornes du lot>
+WHEN NOT MATCHED THEN INSERT *
+\end{lstlisting}
+Les lignes déjà présentes ne sont pas réinsérées. Le prédicat sur \code{ts} permet à Iceberg d'ignorer les fichiers des autres jours, grâce au partitionnement caché \code{days(ts)}.
+
+Le topic \code{alertes} reste en « au moins une fois ». La table \code{lake.bronze.alertes} est alimentée par un \code{MERGE} sur le couple (\code{tx\_id}, \code{regle}).
+
+\paragraph{Test d'arrêt brutal.} Nous tuons le conteneur Spark (\code{docker kill}) en pleine charge, puis nous le redémarrons. Le tableau~\ref{tab:redemarrage} donne le résultat.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lr}
+\toprule
+Mesure & Valeur \\
+\midrule
+Transactions attendues (historique + messages Kafka) & \RedAttendues \\
+Lignes dans Bronze & \RedBronze \\
+Doublons / transactions manquantes & \RedDoublons{} / \RedManquantes \\
+Messages dans le topic \code{alertes} / alertes distinctes & \RedAlertesKafka{} / \RedAlertesDistinctes \\
+Doublons dans la table Iceberg des alertes & \RedAlertesDoublons \\
+\bottomrule
+\end{tabular}
+\caption{Arrêt brutal puis reprise du job Spark}\label{tab:redemarrage}
+\end{table}
+
+\subsection{Cassandra : les 20 dernières transactions}
+
+Nous avons modélisé la table à partir de la requête :
+\begin{lstlisting}[language=SQL]
+CREATE TABLE paytanja.transactions_par_carte (
+  carte_id text, ts timestamp, tx_id text, montant double,
+  ville text, commercant_id text,
+  PRIMARY KEY ((carte_id), ts, tx_id)
+) WITH CLUSTERING ORDER BY (ts DESC, tx_id ASC)
+  AND default_time_to_live = 604800;   -- 7 jours, compaction TWCS
+SELECT * FROM paytanja.transactions_par_carte WHERE carte_id = ? LIMIT 20;
+\end{lstlisting}
+
+\begin{itemize}
+  \item La requête ne lit qu'une partition, et les lignes y sont déjà triées de la plus récente à la plus ancienne. \code{tx\_id} départage deux paiements de la même milliseconde.
+  \item Le TTL de 7~jours borne la taille des partitions : l'historique complet est dans Iceberg. La compaction par fenêtres de temps (TWCS) supprime ensuite des SSTables entières, sans compacter de tombstones.
+\end{itemize}
+
+Le keyspace du TP utilise \code{NetworkTopologyStrategy \{'dc\_tanger': 1\}}, car nous n'avons qu'un seul n\oe ud. En production, nous prendrions un facteur de réplication de 3 par datacenter, avec \code{LOCAL\_QUORUM} en écriture et en lecture. Comme $W + R = 2 + 2 > 3$, une lecture voit toujours la dernière écriture acquittée, et le cluster tolère la panne d'un n\oe ud sans payer la latence entre datacenters.
+
+% --------------------------------------------------------------------------
+\section{Batch quotidien avec Airflow}
+
+Le DAG \code{paytanja\_quotidien} s'exécute chaque nuit à 2~h, pour la veille. Il enchaîne trois tâches \code{spark-submit} :
+\begin{enumerate}
+  \item \code{bronze\_vers\_silver} dédoublonne et type les transactions du jour, et ajoute pour chaque règle un indicateur d'alerte ainsi que la latence de l'alerte.
+  \item \code{controle\_qualite} reprend le contrôle du chapitre~8 : volume, valeurs nulles, doublons, montants positifs, villes du référentiel, coordonnées. En cas d'échec, la tâche se termine avec le code~1, sans réessai.
+  \item \code{silver\_vers\_gold} produit deux tables :
+  \begin{itemize}
+    \item \code{kpi\_jour\_ville} : par jour et par ville, le nombre de transactions, le montant total et le nombre d'alertes par règle ;
+    \item \code{moyenne\_carte} : le montant moyen de chaque carte sur 30~jours.
+  \end{itemize}
+\end{enumerate}
+
+\paragraph{Idempotence.} Silver et \code{kpi\_jour\_ville} remplacent la partition du jour (\code{overwritePartitions}). \code{moyenne\_carte} est recalculée entièrement.
+
+Notre premier test d'idempotence a échoué : les empreintes de \code{moyenne\_carte} différaient d'une exécution à l'autre. La cause est l'addition en virgule flottante, qui n'est pas associative : son résultat dépend de l'ordre d'arrivée des partitions. Nous calculons désormais sommes et moyennes en \code{decimal(18,2)}.
+
+Le script \code{scripts/test\_dag.sh} vérifie les propriétés suivantes :
+\begin{itemize}
+  \item deux exécutions donnent la même empreinte SHA-256 des tables ;
+  \item une erreur injectée (un montant négatif et une ville inconnue) fait échouer le contrôle, et Gold conserve alors le même snapshot ;
+  \item après retrait de l'erreur, le DAG repasse au vert.
+\end{itemize}
+\DagResultat
+
+% --------------------------------------------------------------------------
+\section{Évaluation}
+
+\subsection{Latence}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+Mesure (ms) & p50 & p95 & p99 & max & \% $<$ 5~s \\
+\midrule
+Kafka $\rightarrow$ alerte Kafka (Spark) & \LatPcinquante & \LatPquatrevingtquinze & \LatPquatrevingtdixneuf & \LatMax & \LatSousCinq \\
+\bottomrule
+\end{tabular}
+\caption{Latence de détection (\LatEchantillon{} alertes)}\label{tab:latence}
+\end{table}
+
+\subsection{Précision et rappel}
+
+Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alertes à la vérité terrain. Nous calculons deux précisions et deux rappels :
+\begin{itemize}
+  \item la précision \emph{stricte} compte une alerte comme correcte si elle tombe sur une fraude du même type ; la précision \emph{large} accepte n'importe quelle fraude ;
+  \item le rappel \emph{par épisode} vaut 1 pour un scénario si au moins une alerte le touche ; le rappel par transaction compte chaque transaction frauduleuse.
+\end{itemize}
+
+\input{evaluation}
+
+\subsection{Analyse critique}
+
+\AnalyseCritique
+
+% --------------------------------------------------------------------------
+\section{Bonus}
+
+\begin{itemize}
+  \item \textbf{Règles voyage impossible et commerçant à risque} : décrites et évaluées ci-dessus.
+  \item \textbf{Tableau de bord Streamlit} : il lit le topic \code{alertes} en continu et affiche le débit, les alertes par règle, la latence p50/p95 et les 50 dernières alertes.
+  \item \textbf{Pseudonymisation et loi 09-08} : le pseudonyme vaut
+  \code{HMAC-SHA256(clé, carte\_id)}, tronqué à 64 bits, et il est calculé dès le producteur. Le calcul est déterministe, donc les règles par carte fonctionnent. Sans la clé, on ne peut pas remonter à la carte. Un SHA-256 sans clé, lui, se casserait par dictionnaire. La note de conformité (\code{docs/conformite\_loi\_09-08.md}) rappelle qu'une donnée pseudonymisée reste une donnée personnelle, et décrit les formalités auprès de la CNDP.
+  \item \textbf{Flink SQL} : nous avons réécrit la règle rafale avec \code{COUNT(*) OVER (PARTITION BY carte\_id ORDER BY ts\_evt RANGE INTERVAL '1' MINUTE PRECEDING)}, et mesuré sa latence en même temps que celle de Spark. \FlinkResultat
+  \item \textbf{Score MLlib} : une forêt aléatoire entraînée sur Silver. Variables : rapport du montant à la moyenne, nombre de transactions sur 20~s et sur 60~s, distance et vitesse depuis la transaction précédente, commerçant surveillé, heure et montant. Les données sont découpées dans le temps (70/30). \MllibResultat
+\end{itemize}
+
+% --------------------------------------------------------------------------
+\section{Contraintes de la machine et difficultés}
+
+\paragraph{8~Go de RAM.} Chaque conteneur a une limite mémoire, et les tas JVM sont réduits :
+\begin{itemize}
+  \item Kafka : \code{-Xmx384m} pour chacun des trois n\oe uds ;
+  \item Cassandra : 768~Mo ;
+  \item driver Spark : 1~Go, en \code{local[4]} avec 4 partitions de shuffle.
+\end{itemize}
+Les services sont regroupés en profils. \MemoireResultat
+
+\paragraph{Horloge de la VM Docker.} Nos premières mesures montraient des latences négatives et des micro-batchs bloqués pendant environ 13~s. En cause : l'horloge de la VM WSL2 sautait de $+13{,}2$~s pendant quelques dizaines de millisecondes, toutes les 1 à 5~s. L'horloge Windows avait 13~s d'avance sur NTP, et le service de synchronisation était arrêté. Nous avons corrigé de trois façons :
+\begin{itemize}
+  \item un filtre d'horloge monotone (\code{commun/horloge.py}), qui n'adopte un saut que s'il persiste au moins 3~s ;
+  \item des horodatages Kafka fixés explicitement ;
+  \item un trigger à 0~s.
+\end{itemize}
+La correction de fond reste de resynchroniser l'horloge de l'hôte.
+
+\paragraph{Latence des micro-batchs.} Notre première version mettait 2 à 3,5~s par micro-batch, avec un p95 de 10~s. Elle passait par plusieurs jobs Spark, des jointures distribuées et un state store RocksDB avec 6 partitions. Nous avons ramené chaque micro-batch à un seul job, construit les alertes sur le driver et activé l'ordonnanceur FAIR. Avec ces changements, le p95 est descendu sous 5~s.
+
+% --------------------------------------------------------------------------
+\section{Limites et perspectives}
+
+\Limites
+
+En production, nous ferions les choix suivants :
+\begin{itemize}
+  \item Cassandra avec un facteur de réplication de 3 par datacenter, en \code{LOCAL\_QUORUM} ;
+  \item des contrôleurs KRaft dédiés ;
+  \item un catalogue Iceberg REST, qui gère mieux les commits concurrents que le catalogue \code{hadoop} ;
+  \item la maintenance Iceberg (compaction, expiration des snapshots) planifiée dans Airflow ;
+  \item TLS et SASL sur Kafka et Cassandra ;
+  \item une supervision du lag et du watermark.
+\end{itemize}
+
+Pour une latence inférieure à la seconde, nous passerions à Flink ou au Real-Time Mode de Spark~4.3. Nous ne l'avons pas utilisé ici, car le cours fixe Spark~4.1.
+
+% --------------------------------------------------------------------------
+\section{Conclusion}
+
+Le pipeline complet fonctionne de bout en bout et s'installe avec une seule commande. Il couvre l'ingestion fiable, la détection en temps réel de quatre types de fraude, le stockage sans doublon et le batch idempotent avec un contrôle qualité bloquant. Le p95 de latence est de \LatPquatrevingtquinze~ms, pour un objectif de 5~s. Le principal enseignement de l'évaluation est que le seuil de la règle rafale doit dépendre du trafic normal d'une carte. Ce seuil gagnerait à être calculé par carte, comme la moyenne pour la règle de montant.
+
+% --------------------------------------------------------------------------
+\appendix
+\section{Déclaration d'usage d'assistants IA}
+
+Nous avons utilisé \emph{Claude Code}, l'assistant de programmation d'Anthropic, pendant ce projet. Il nous a servi à :
+\begin{itemize}
+  \item récupérer et adapter le matériel du cours ;
+  \item générer une première version du code, des scripts, des tests et de la documentation ;
+  \item diagnostiquer les problèmes rencontrés, notamment l'horloge de la VM et la latence des micro-batchs ;
+  \item exécuter les mesures.
+\end{itemize}
+Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'en expliquer chaque choix. Tous les résultats chiffrés de ce rapport proviennent d'exécutions réelles, dont les sorties sont dans \code{docs/resultats/}.
+
+\section{Commandes principales}
+\begin{lstlisting}
+.\run.ps1 up            # installation et démarrage complets
+.\run.ps1 alertes       # consommateur console du topic alertes
+.\run.ps1 cassandra C0042
+.\run.ps1 latence 180
+.\run.ps1 redemarrage   # arrêt brutal et vérification des doublons
+.\run.ps1 test-dag 2026-12-10
+.\run.ps1 evaluer
+.\run.ps1 nettoyer      # tout supprimer, volumes compris
+\end{lstlisting}
+
+\end{document}
