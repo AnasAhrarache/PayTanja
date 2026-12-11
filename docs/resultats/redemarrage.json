@@ -1,0 +1,13 @@
+{
+  "kafka_transactions_messages": 81089,
+  "kafka_transactions_tx_distincts": 81089,
+  "bronze_lignes": 210689,
+  "bronze_tx_distincts": 210689,
+  "bronze_doublons": 0,
+  "tx_kafka_absents_de_bronze": 0,
+  "kafka_alertes_messages": 10080,
+  "kafka_alertes_distinctes": 6107,
+  "iceberg_alertes_lignes": 6107,
+  "iceberg_alertes_distinctes": 6107,
+  "iceberg_alertes_doublons": 0
+}
