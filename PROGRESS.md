@@ -46,3 +46,4 @@
 - Constat rafale : ~1,9 alerte/s de faux positifs (Poisson λ=2,4 tx/min/carte, imposé par 20 tx/s et 500 cartes) -> analyse critique.
 - 2026-12-11 : phase 3 vérifiée — DAG : 2 exécutions → empreintes identiques (après passage des sommes/moyennes Gold en decimal(18,2) : le double donnait des moyennes différentes au dernier bit) ; erreurs injectées → controle_qualite failed, silver_vers_gold upstream_failed, Gold même snapshot ; retrait → retour à l'état sain. LEÇON : ne jamais modifier un script bash pendant qu'il s'exécute.
 - 2026-12-11 : LaTeX : MiKTeX inscrit au registre mais fichiers absents → compilation du rapport dans un conteneur texlive/texlive.
+- 2026-12-11 : phase 5 — MLlib : AUC-PR 0,62, seuil 0,9 → précision 58,5 %, rappel 58,8 % (règles : 10,7 % / 56,7 %). Flink : zstd-jni manquant (topic en zstd) → ajouté ; rafale p50 1 708 ms / p95 2 237 ms contre Spark 2 435 / 3 552 ms. Note loi 09-08 écrite. Captures du tableau de bord : à faire en phase 7.
