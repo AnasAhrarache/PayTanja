@@ -1,0 +1,79 @@
+{
+  "depuis": "2026-12-11",
+  "train": 101722,
+  "train_fraudes": 1384,
+  "test": 43609,
+  "test_fraudes": 616,
+  "auc_pr": 0.6211,
+  "auc_roc": 0.9401,
+  "seuils": {
+    "0.5": {
+      "vp": 511,
+      "fp": 1067,
+      "fn": 105,
+      "vn": 41926,
+      "precision": 0.3238,
+      "rappel": 0.8295,
+      "f1": 0.4658
+    },
+    "0.7": {
+      "vp": 484,
+      "fp": 720,
+      "fn": 132,
+      "vn": 42273,
+      "precision": 0.402,
+      "rappel": 0.7857,
+      "f1": 0.5319
+    },
+    "0.9": {
+      "vp": 362,
+      "fp": 257,
+      "fn": 254,
+      "vn": 42736,
+      "precision": 0.5848,
+      "rappel": 0.5877,
+      "f1": 0.5862
+    }
+  },
+  "regles": {
+    "vp": 349,
+    "fp": 2900,
+    "fn": 267,
+    "vn": 40093,
+    "precision": 0.1074,
+    "rappel": 0.5666,
+    "f1": 0.1806
+  },
+  "importance": {
+    "ratio_moyenne": 0.1925,
+    "nb_1min": 0.0841,
+    "nb_20s": 0.2746,
+    "dist_prec_km": 0.0508,
+    "vitesse_kmh": 0.0736,
+    "commercant_surveille": 0.1894,
+    "heure": 0.0012,
+    "log_montant": 0.1337
+  },
+  "rappel_par_type": {
+    "commercant_risque": {
+      "n": 77,
+      "modele_0.5": 1.0,
+      "regles": 1.0
+    },
+    "montant_anormal": {
+      "n": 153,
+      "modele_0.5": 0.9869,
+      "regles": 1.0
+    },
+    "rafale": {
+      "n": 288,
+      "modele_0.5": 0.6424,
+      "regles": 0.1181
+    },
+    "voyage_impossible": {
+      "n": 98,
+      "modele_0.5": 1.0,
+      "regles": 0.8673
+    }
+  }
+}
