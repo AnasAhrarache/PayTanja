@@ -1,0 +1,8 @@
+NAME              CPU %     MEM USAGE / LIMIT    MEM %
+spark-streaming   203.57%   2.096GiB / 2.5GiB    83.82%
+dashboard         5.84%     136.3MiB / 384MiB    35.50%
+generateur        2.12%     13.2MiB / 256MiB     5.16%
+kafka-3           6.51%     417.8MiB / 768MiB    54.40%
+cassandra-1       2.16%     1.415GiB / 1.75GiB   80.83%
+kafka-1           5.21%     417.7MiB / 768MiB    54.39%
+kafka-2           23.75%    459.6MiB / 768MiB    59.84%

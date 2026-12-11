@@ -1,79 +1,79 @@
 {
   "depuis": "2026-12-11",
-  "train": 101722,
-  "train_fraudes": 1384,
-  "test": 43609,
-  "test_fraudes": 616,
-  "auc_pr": 0.6211,
-  "auc_roc": 0.9401,
+  "train": 21635,
+  "train_fraudes": 327,
+  "test": 9273,
+  "test_fraudes": 88,
+  "auc_pr": 0.5423,
+  "auc_roc": 0.9619,
   "seuils": {
     "0.5": {
-      "vp": 511,
-      "fp": 1067,
-      "fn": 105,
-      "vn": 41926,
-      "precision": 0.3238,
-      "rappel": 0.8295,
-      "f1": 0.4658
+      "vp": 71,
+      "fp": 280,
+      "fn": 17,
+      "vn": 8905,
+      "precision": 0.2023,
+      "rappel": 0.8068,
+      "f1": 0.3235
     },
     "0.7": {
-      "vp": 484,
-      "fp": 720,
-      "fn": 132,
-      "vn": 42273,
-      "precision": 0.402,
-      "rappel": 0.7857,
-      "f1": 0.5319
+      "vp": 60,
+      "fp": 97,
+      "fn": 28,
+      "vn": 9088,
+      "precision": 0.3822,
+      "rappel": 0.6818,
+      "f1": 0.4898
     },
     "0.9": {
-      "vp": 362,
-      "fp": 257,
-      "fn": 254,
-      "vn": 42736,
-      "precision": 0.5848,
-      "rappel": 0.5877,
-      "f1": 0.5862
+      "vp": 31,
+      "fp": 17,
+      "fn": 57,
+      "vn": 9168,
+      "precision": 0.6458,
+      "rappel": 0.3523,
+      "f1": 0.4559
     }
   },
   "regles": {
-    "vp": 349,
-    "fp": 2900,
-    "fn": 267,
-    "vn": 40093,
-    "precision": 0.1074,
-    "rappel": 0.5666,
-    "f1": 0.1806
+    "vp": 57,
+    "fp": 618,
+    "fn": 31,
+    "vn": 8567,
+    "precision": 0.0844,
+    "rappel": 0.6477,
+    "f1": 0.1493
   },
   "importance": {
-    "ratio_moyenne": 0.1925,
-    "nb_1min": 0.0841,
-    "nb_20s": 0.2746,
-    "dist_prec_km": 0.0508,
-    "vitesse_kmh": 0.0736,
-    "commercant_surveille": 0.1894,
-    "heure": 0.0012,
-    "log_montant": 0.1337
+    "ratio_moyenne": 0.1651,
+    "nb_1min": 0.1491,
+    "nb_20s": 0.2608,
+    "dist_prec_km": 0.0335,
+    "vitesse_kmh": 0.03,
+    "commercant_surveille": 0.1774,
+    "heure": 0.0,
+    "log_montant": 0.1841
   },
   "rappel_par_type": {
     "commercant_risque": {
-      "n": 77,
+      "n": 13,
       "modele_0.5": 1.0,
-      "regles": 1.0
+      "regles": 0.9231
     },
     "montant_anormal": {
-      "n": 153,
-      "modele_0.5": 0.9869,
+      "n": 26,
+      "modele_0.5": 0.9615,
       "regles": 1.0
     },
     "rafale": {
-      "n": 288,
-      "modele_0.5": 0.6424,
-      "regles": 0.1181
+      "n": 32,
+      "modele_0.5": 0.6562,
+      "regles": 0.0625
     },
     "voyage_impossible": {
-      "n": 98,
-      "modele_0.5": 1.0,
-      "regles": 0.8673
+      "n": 17,
+      "modele_0.5": 0.7059,
+      "regles": 1.0
     }
   }
 }
