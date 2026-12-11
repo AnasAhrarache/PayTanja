@@ -67,10 +67,10 @@ Correctif système : `w32tm /resync`.
 ## Exactement une fois et idempotence
 
 **Que se passe-t-il si on tue le job Spark ?**
-Spark relit son checkpoint (offsets plus état) et rejoue le dernier micro-batch non validé : c'est « au moins une fois ». Bronze fait `MERGE ON tx_id` et les lignes déjà présentes ne sont pas réinsérées : « exactement une fois en effet ». Mesure : 210 689 lignes Bronze pour 210 689 attendues, 0 doublon, 0 manquante.
+Spark relit son checkpoint (offsets plus état) et rejoue le dernier micro-batch non validé : c'est « au moins une fois ». Bronze fait `MERGE ON tx_id` et les lignes déjà présentes ne sont pas réinsérées : « exactement une fois en effet ». Mesure de la vérification finale : 140 686 lignes Bronze = 129 600 (historique) + 11 086 messages Kafka, 0 doublon, 0 manquante.
 
 **Et les alertes ?**
-Le topic `alertes` est en « au moins une fois » : après le kill, 10 080 messages pour 6 107 alertes distinctes. La table Iceberg des alertes fait `MERGE ON tx_id, regle` et contient 0 doublon. Un consommateur du topic doit dédupliquer sur `(tx_id, regle)`. Pour faire mieux, il faudrait des transactions Kafka (producteur transactionnel et `read_committed`), que Spark ne propose pas nativement.
+Le topic `alertes` est en « au moins une fois » : lors d'un premier essai, 10 080 messages pour 6 107 alertes distinctes (à la vérification finale, aucun rejeu : 778/778). La table Iceberg des alertes fait `MERGE ON tx_id, regle` et contient 0 doublon. Un consommateur du topic doit dédupliquer sur `(tx_id, regle)`. Pour faire mieux, il faudrait des transactions Kafka (producteur transactionnel et `read_committed`), que Spark ne propose pas nativement.
 
 **Pourquoi le DAG est-il idempotent ?**
 - Silver et Gold KPI remplacent la partition du jour (`overwritePartitions`).
