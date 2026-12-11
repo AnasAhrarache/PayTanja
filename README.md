@@ -164,7 +164,63 @@ Si le contrôle échoue, `silver_vers_gold` passe en `upstream_failed` : **Gold 
 
 > Valeurs de la vérification finale (section 7), fichiers bruts dans `docs/resultats/`.
 
-RESULTATS_A_COMPLETER
+Vérification finale du 2026-12-11, partie d'un état vide (`run.ps1 nettoyer`, `.env` supprimé, puis `run.ps1 up`) sur un portable Windows 11 avec Docker Desktop.
+
+| Vérification | Résultat | Preuve |
+|---|---|---|
+| Installation en une commande | `run.ps1 up` : **137 s** (images déjà construites), dont l'historique de 129 600 tx et le Gold des 3 jours | — |
+| Débit du générateur | **25,3 tx/s**, 0 erreur, retard d'envoi max 21 ms | `docker logs generateur` |
+| Topics | `transactions` 6 partitions / RF 3, `alertes` 3 / RF 3, `min.insync.replicas=2` | `docs/resultats/topics.txt` |
+| Tests unitaires | **23/23** réussis | `docs/resultats/tests_pytest.txt` |
+| Alertes (consommateur console) | `tx_id`, `regle`, `score`, `carte_id` pseudonymisé, `ts` | `docs/resultats/alertes_console.txt` |
+| **Latence** (Kafka → Kafka, 335 alertes) | **p50 2,50 s, p95 3,61 s, p99 4,36 s, max 4,87 s ; 100 % < 5 s** | `docs/resultats/latence_spark.json` |
+| Cassandra, C0042 | 20 lignes, ordre décroissant vérifié | `docs/resultats/cassandra_C0042.txt` |
+| Arrêt brutal (`docker kill`) puis reprise | Bronze 140 686 = 129 600 + 11 086 messages Kafka ; **0 doublon, 0 perte** ; alertes Iceberg 778/778, 0 doublon | `docs/resultats/redemarrage.json` |
+| DAG lancé 2 fois pour le même jour | empreintes SHA-256 identiques (Silver, Gold KPI, Gold moyenne) | `docs/resultats/test_dag_2026-12-10.txt` |
+| Échec qualité forcé | `controle_qualite` failed → `silver_vers_gold` upstream_failed, **Gold : même snapshot** ; puis retour à l'état sain | idem |
+| Mémoire (streaming en régime) | **≈ 4,9 Gio** au total : Spark 2,1 Gio, Cassandra 1,4 Gio, Kafka 3 × 0,42 Gio, tableau de bord 136 Mio | `docs/resultats/memoire.txt` |
+| Tableau de bord, DAG Airflow | captures d'écran | `docs/captures/` |
+
+### Précision et rappel par règle
+
+`evaluation/precision_rappel.py` sur Silver du 2026-12-11 : 30 908 transactions, dont 415 frauduleuses. Fichiers : `docs/resultats/evaluation.md`, `docs/resultats/evaluation.json`.
+
+| Règle | Alertes | VP | FP | FN | Précision stricte | Rappel (tx) | Rappel (épisodes) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Montant anormal | 113 | 113 | 0 | 0 | 100,0 % | 100,0 % | 100,0 % (113/113) |
+| Rafale | 1 961 | 21 | 1 940 | 195 | 1,1 % | 9,7 % | 77,8 % (21/27) |
+| Voyage impossible | 32 | 32 | 0 | 0 | 100,0 % | 100,0 % | 100,0 % (32/32) |
+| Commerçant à risque | 86 | 53 | 33 | 1 | 61,6 % | 98,2 % | 98,2 % (53/54) |
+| **Toutes règles** | 2 183 | 219 | 1 964 | 196 | 10,0 % | 52,8 % | — |
+
+Matrice de confusion, toutes règles confondues : VP 219, FN 196, FP 1 964, VN 28 529.
+
+Sensibilité de la règle rafale au seuil (recalcul batch, fenêtre glissante de 60 s) :
+
+| Seuil (> n tx/min) | Précision (tx) | Rappel (épisodes) |
+|---:|---:|---:|
+| 5 | 3,0 % | 100,0 % |
+| 6 | 5,4 % | 100,0 % |
+| 8 | 18,2 % | 92,6 % |
+| 10 | 33,9 % | 55,6 % |
+
+### Analyse critique
+
+1. Trois règles sur quatre sont quasi parfaites. Montant anormal et voyage impossible obtiennent 100 % de précision et de rappel ; commerçant à risque atteint 98 % de rappel.
+2. **La rafale produit l'essentiel des faux positifs** : 1 940 sur 1 964. Pour tenir 25 tx/s avec 500 cartes, chaque carte fait environ 3 tx/min. Avec un trafic de Poisson, plus de 5 tx en une minute arrive donc souvent par hasard.
+3. Le seuil de l'énoncé est réaliste pour une vraie carte (quelques paiements par jour), pas pour ce générateur. Le tableau de sensibilité montre le compromis : à plus de 8 tx/min, la précision est multipliée par 6 pour 7 points de rappel perdus.
+4. **Le rappel par transaction de la rafale (9,7 %) est faible par construction.** Nous n'émettons qu'une alerte par épisode, sur la 6e transaction : un épisode de 8 tx plafonne donc à 1/8. C'est le rappel par épisode (77,8 %) qui compte pour la banque.
+5. **Les 6 rafales manquées sont un effet de la déduplication**, alors que le batch au même seuil les retrouve toutes. Nous les avons examinées : chaque carte avait reçu une alerte « rafale » sur du trafic normal 20 à 80 s plus tôt. Son état était donc déjà « épisode en cours », et la vraie rafale est restée silencieuse.
+6. Dans 2 de ces 6 cas, l'alerte est tombée sur une transaction légitime intercalée dans la rafale. La banque a donc été prévenue, mais l'évaluation compte un faux positif.
+7. **Commerçant à risque (61,6 % de précision)** : des clients légitimes paient aussi chez les commerçants surveillés. Une liste seule ne suffit pas ; il faut la croiser avec d'autres signaux.
+8. Au total : précision 10 % et rappel 53 % par transaction. Le rappel par transaction est tiré vers le bas par la rafale.
+9. Le score **MLlib** (bonus) le montre : en combinant les signaux (rafale sur 20 s, rapport à la moyenne, commerçant), il atteint 38 % de précision pour 68 % de rappel au seuil 0,7. Les règles, elles, font 8 % de précision pour 65 % de rappel sur le même jeu de test.
+10. Pistes : un seuil de rafale **par carte**, calculé dans Gold à partir du rythme habituel, comme la moyenne de montant ; une déduplication qui se rouvre si le rythme s'accélère.
+
+### Bonus mesurés
+
+- **MLlib** (`docs/resultats/mllib.md`) : apprentissage sur 21 635 tx, test sur les 30 % les plus récentes (9 273 tx, dont 88 fraudes). AUC-PR 0,54, AUC-ROC 0,96. Au seuil 0,7 : précision 38,2 %, rappel 68,2 % ; règles : 8,4 % et 64,8 %. Sur les rafales, le modèle a un rappel de 66 %, contre 6 % pour les règles. Échantillon de test petit : les chiffres varient d'une exécution à l'autre.
+- **Flink SQL contre Spark**, règle rafale mesurée simultanément pendant 180 s (`docs/resultats/latence_spark_vs_flink.md`) : Flink p50 1,71 s / p95 2,24 s ; Spark p50 2,44 s / p95 3,55 s. L'analyse est dans le fichier.
 
 ## 6. Bonus
 
@@ -188,7 +244,7 @@ Chaque conteneur a une limite mémoire ; tas JVM réduits : Kafka `-Xmx384m` (×
 ## 9. Ce qui ne marche pas (ou pas parfaitement), et pourquoi
 
 - **Règle rafale : beaucoup de faux positifs.** Pour tenir ≥ 20 tx/s avec seulement 500 cartes, chaque carte fait environ 3 tx/min. Avec un trafic de Poisson, dépasser 5 tx en une minute arrive très souvent par hasard. Le seuil de l'énoncé conviendrait à une vraie carte (quelques paiements par jour), pas à ce générateur. Voir l'analyse critique au § 5 et le tableau de sensibilité au seuil.
-- **Topic `alertes` en « au moins une fois ».** Après un arrêt brutal, une même alerte peut être republiée (mesuré : 10 080 messages pour 6 107 alertes distinctes). La table Iceberg des alertes est, elle, sans doublon (`MERGE`). Un consommateur du topic doit dédupliquer sur `(tx_id, regle)`. Le tableau de bord ne le fait pas : ses compteurs peuvent être surestimés juste après une reprise.
+- **Topic `alertes` en « au moins une fois ».** Après un arrêt brutal, une même alerte peut être republiée (premier essai : 10 080 messages pour 6 107 alertes distinctes ; à la vérification finale, aucun rejeu d'alerte : 778/778). La table Iceberg des alertes est, elle, sans doublon (`MERGE`). Un consommateur du topic doit dédupliquer sur `(tx_id, regle)`. Le tableau de bord ne le fait pas : ses compteurs peuvent être surestimés juste après une reprise.
 - **Collecte sur le driver.** Chaque micro-batch de détection (quelques dizaines de lignes) est collecté sur le driver pour appliquer les règles sans état et publier les alertes. C'est un choix pour la latence à ce débit ; à l'échelle d'une vraie banque, il faudrait garder ces jointures sur les exécuteurs (`broadcast`) et écrire dans Kafka avec le sink natif.
 - **Données en retard au-delà du watermark (1 min)** : ignorées par les règles à état (rafale, voyage).
 - **Catalogue Iceberg `hadoop`.** Les commits concurrents (streaming + batch) peuvent entrer en conflit. Nous l'avons observé sur le `DELETE` de nettoyage du test qualité ; corrigé par un prédicat ciblé sur la partition et des réessais. En production : catalogue REST.
