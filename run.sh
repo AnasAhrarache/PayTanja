@@ -44,6 +44,9 @@ case "$cmd" in
   stats)      docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}" | tee docs/resultats/memoire.txt ;;
   stop-streaming) $DC stop spark-streaming generateur ;;
   start-streaming) $DC --profile streaming --profile generateur up -d ;;
+  rapport)    $DC run --rm -T client python rapport/generer_valeurs.py
+              docker run --rm -v "$PWD:/w" -w /w/rapport texlive/texlive:latest-medium \
+                latexmk -pdf -interaction=nonstopmode -halt-on-error rapport.tex ;;
   down)       $DC --profile "*" down ;;
   nettoyer)   $DC --profile "*" down -v; echo "Volumes (lakehouse, checkpoints, airflow) supprimés." ;;
   *)
@@ -51,7 +54,7 @@ case "$cmd" in
 Commandes : up | bootstrap [jours] | fraudes [type] [carte] | alertes | cassandra [carte] |
             latence [s] | batch | dag [date] | test-dag [date] | evaluer [depuis] | mllib |
             redemarrage | doublons | tests | flink | stats | stop-streaming | start-streaming |
-            down | nettoyer
+            rapport | down | nettoyer
 EOF
     ;;
 esac
