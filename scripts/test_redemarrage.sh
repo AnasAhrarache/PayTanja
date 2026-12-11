@@ -25,3 +25,5 @@ docker compose stop generateur
 sleep 75
 docker compose run --rm -T outils python scripts/verifier_doublons.py --json "$SORTIE"
 echo "Résultat enregistré dans $SORTIE"
+echo "== redémarrage du générateur"
+docker compose --profile generateur up -d generateur

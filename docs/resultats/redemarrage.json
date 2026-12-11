@@ -1,13 +1,13 @@
 {
-  "kafka_transactions_messages": 81089,
-  "kafka_transactions_tx_distincts": 81089,
-  "bronze_lignes": 210689,
-  "bronze_tx_distincts": 210689,
+  "kafka_transactions_messages": 11086,
+  "kafka_transactions_tx_distincts": 11086,
+  "bronze_lignes": 140686,
+  "bronze_tx_distincts": 140686,
   "bronze_doublons": 0,
   "tx_kafka_absents_de_bronze": 0,
-  "kafka_alertes_messages": 10080,
-  "kafka_alertes_distinctes": 6107,
-  "iceberg_alertes_lignes": 6107,
-  "iceberg_alertes_distinctes": 6107,
+  "kafka_alertes_messages": 778,
+  "kafka_alertes_distinctes": 778,
+  "iceberg_alertes_lignes": 778,
+  "iceberg_alertes_distinctes": 778,
   "iceberg_alertes_doublons": 0
 }
