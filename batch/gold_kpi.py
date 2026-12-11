@@ -35,14 +35,17 @@ def executer(spark: SparkSession, jour: str) -> None:
 
     kpi = (silver.where(F.col("jour") == d).groupBy("jour", "ville").agg(
         F.count("*").alias("nb_transactions"),
-        F.round(F.sum("montant"), 2).alias("montant_total"),
+        F.sum(F.col("montant").cast("decimal(18,2)")).cast("double").alias("montant_total"),
         *[F.sum(F.col(f"alerte_{r}").cast("long")).alias(f"nb_alertes_{r}") for r in REGLES])
         .withColumn("calcule_le", F.current_timestamp()))
     kpi.writeTo(GOLD_KPI).overwritePartitions()
 
     moyennes = (silver.where(F.col("jour").between(F.date_sub(d, JOURS_HISTORIQUE - 1), d))
                 .where(~F.col("alerte_montant_anormal"))
-                .groupBy("carte_id").agg(F.round(F.avg("montant"), 2).alias("montant_moyen"),
+                # moyenne en DÉCIMAL exact : une somme de doubles dépend de l'ordre des
+                # partitions -> résultat non reproductible au centime près (idempotence).
+                .groupBy("carte_id").agg(F.round(F.avg(F.col("montant").cast("decimal(18,2)")), 2)
+                                         .cast("double").alias("montant_moyen"),
                                          F.count("*").alias("nb_transactions"))
                 .withColumn("jour_reference", d)
                 .withColumn("calcule_le", F.current_timestamp()))
