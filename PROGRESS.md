@@ -17,14 +17,14 @@
 
 - [x] Ingestion Kafka correcte : 6 partitions, RF 3, clé `carte_id`, acks=all, idempotence (2 pts)
 - [x] 2 règles streaming en event time + watermark, correctes, alerte < 5 s mesurée (4 pts) — p95 3,9 s
-- [ ] Modélisation Cassandra (20 dernières) + RF/cohérence prod justifiés (2 pts)
+- [x] Modélisation Cassandra (20 dernières) + RF/cohérence prod justifiés (2 pts)
 - [x] Iceberg Bronze + alertes sans doublon après redémarrage, prouvé par un test (2 pts) — `scripts/test_redemarrage.sh`, `docs/resultats/redemarrage.json`
 - [x] DAG Airflow idempotent avec contrôle qualité bloquant, Gold complet (2 pts) — `scripts/test_dag.sh`, `docs/resultats/test_dag_2026-12-10.txt`
-- [ ] Précision/rappel par règle + analyse critique 10 lignes (2 pts)
-- [ ] Qualité du code, README français, installation une commande, reproductible (2 pts)
-- [ ] Rapport LaTeX (4 pts)
-- [ ] Bonus : voyage impossible, commerçant à risque, dashboard, pseudonymisation + note 09-08, Flink SQL + latence, MLlib
-- [ ] Déclaration d'usage de l'IA dans README et rapport
+- [x] Précision/rappel par règle + analyse critique 10 lignes (2 pts)
+- [x] Qualité du code, README français, installation une commande, reproductible (2 pts)
+- [x] Rapport LaTeX (4 pts)
+- [x] Bonus : voyage impossible, commerçant à risque, dashboard, pseudonymisation + note 09-08, Flink SQL + latence, MLlib
+- [x] Déclaration d'usage de l'IA dans README et rapport
 - [ ] Script de démo prêt et répété
 
 ## Phases
@@ -32,10 +32,10 @@
 - [x] Phase 1 — pile + topics + producteur + Bronze (MERGE) + Cassandra + test arrêt/redémarrage
 - [x] Phase 2 — règles obligatoires + topic `alertes` + table Iceberg alertes + latence
 - [x] Phase 3 — DAG Airflow + contrôle qualité + Gold + rafraîchissement Gold + bootstrap
-- [ ] Phase 4 — évaluation précision/rappel + analyse critique
-- [ ] Phase 5 — bonus
-- [ ] Phase 6 — README, schémas, rapport, script de démo
-- [ ] Phase 7 — vérification finale depuis un état propre
+- [x] Phase 4 — évaluation précision/rappel + analyse critique
+- [x] Phase 5 — bonus
+- [x] Phase 6 — README, schémas, rapport, script de démo
+- [x] Phase 7 — vérification finale depuis un état propre
 
 ## Journal
 
@@ -47,3 +47,5 @@
 - 2026-12-11 : phase 3 vérifiée — DAG : 2 exécutions → empreintes identiques (après passage des sommes/moyennes Gold en decimal(18,2) : le double donnait des moyennes différentes au dernier bit) ; erreurs injectées → controle_qualite failed, silver_vers_gold upstream_failed, Gold même snapshot ; retrait → retour à l'état sain. LEÇON : ne jamais modifier un script bash pendant qu'il s'exécute.
 - 2026-12-11 : LaTeX : MiKTeX inscrit au registre mais fichiers absents → compilation du rapport dans un conteneur texlive/texlive.
 - 2026-12-11 : phase 5 — MLlib : AUC-PR 0,62, seuil 0,9 → précision 58,5 %, rappel 58,8 % (règles : 10,7 % / 56,7 %). Flink : zstd-jni manquant (topic en zstd) → ajouté ; rafale p50 1 708 ms / p95 2 237 ms contre Spark 2 435 / 3 552 ms. Note loi 09-08 écrite. Captures du tableau de bord : à faire en phase 7.
+- 2026-12-11 : phase 7 — vérification finale depuis un état vide (nettoyer + .env supprimé + up) : up 137 s ; 25,3 tx/s ; 23 tests OK ; latence p50 2,50 s / p95 3,61 s / 100 % < 5 s ; Cassandra 20 lignes décroissantes ; kill → 0 doublon 0 perte (140 686 = 129 600 + 11 086) ; DAG idempotent + contrôle bloquant + retour sain ; évaluation sur 30 908 tx ; mémoire ≈ 4,9 Gio ; captures dans docs/captures. Rafales manquées (6/27) expliquées par la déduplication d'épisode (alerte de fond 20–80 s avant).
+- Reste pour l'utilisateur : nom du binôme (README + rapport/textes.tex \BinomeNom), répéter la démo, resynchroniser l'horloge Windows (w32tm /resync en admin).
