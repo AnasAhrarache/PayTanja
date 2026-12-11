@@ -1,0 +1,7 @@
+.git
+data
+checkpoints
+rapport
+docs
+**/__pycache__
+.env
