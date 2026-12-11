@@ -1,0 +1,34 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Données locales et checkpoints
+data/
+checkpoints/
+*.log
+spark-warehouse/
+metastore_db/
+derby.log
+
+# LaTeX (on garde le .tex et le .pdf)
+rapport/*.aux
+rapport/*.log
+rapport/*.out
+rapport/*.toc
+rapport/*.lof
+rapport/*.lot
+rapport/*.fls
+rapport/*.fdb_latexmk
+rapport/*.synctex.gz
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
