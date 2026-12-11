@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# PayTanja — script unique (Linux/macOS/Git Bash). Équivalent PowerShell : run.ps1
+#   ./run.sh up          installe et démarre tout (une commande)
+#   ./run.sh help        liste des commandes
+set -euo pipefail
+cd "$(dirname "$0")"
+export MSYS_NO_PATHCONV=1          # Git Bash : ne pas réécrire les chemins /opt/... en C:/...
+DC="docker compose"
+
+env_init() {
+  if [ ! -f .env ]; then
+    cp .env.example .env
+    CLE=$(python3 -c "import secrets;print(secrets.token_hex(32))" 2>/dev/null || python -c "import secrets;print(secrets.token_hex(32))")
+    sed -i.bak "s/remplacer_par_une_cle_aleatoire_de_64_hex/$CLE/" .env && rm -f .env.bak
+    echo ".env créé avec une clé de pseudonymisation aléatoire (non commitée)."
+  fi
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  up)
+    env_init
+    $DC --profile kafka --profile cassandra --profile streaming --profile generateur \
+        --profile outils --profile dashboard build
+    $DC --profile kafka --profile cassandra up -d          # 3 brokers + cassandra-1 + init (attend la santé)
+    $DC run --rm -T outils spark-submit batch/bootstrap_historique.py --jours 3 --tx-par-seconde 0.5
+    $DC --profile streaming --profile generateur --profile dashboard up -d
+    echo "PayTanja démarré. Tableau de bord : http://localhost:8501 — Spark UI : http://localhost:4040"
+    ;;
+  bootstrap)  $DC run --rm -T outils spark-submit batch/bootstrap_historique.py --jours "${1:-3}" --tx-par-seconde 0.5 ;;
+  fraudes)    $DC run --rm -T client python generateur/injecter.py --type "${1:-tous}" ${2:+--carte "$2"} ;;
+  alertes)    docker exec -it kafka-1 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-1:19092 --topic alertes ;;
+  cassandra)  $DC run --rm -T client python cassandra/derniers_paiements.py "${1:-C0042}" --hote cassandra-1 ;;
+  latence)    $DC run --rm -T client python evaluation/latence.py --duree "${1:-120}" --sortie docs/resultats/latence_spark.json ;;
+  batch)      $DC --profile batch up -d airflow; echo "Airflow : http://localhost:8080" ;;
+  dag)        docker exec airflow airflow dags test paytanja_quotidien "${1:-$(date -u +%F)}" ;;
+  test-dag)   bash scripts/test_dag.sh "${1:-$(date -u -d yesterday +%F 2>/dev/null || date -u -v-1d +%F)}" ;;
+  evaluer)    $DC run --rm -T outils spark-submit evaluation/precision_rappel.py ${1:+--depuis "$1"} ;;
+  mllib)      $DC run --rm -T outils spark-submit evaluation/mllib_score.py ;;
+  redemarrage) bash scripts/test_redemarrage.sh ;;
+  doublons)   $DC run --rm -T outils python scripts/verifier_doublons.py ;;
+  tests)      $DC run --rm -T outils python -m pytest -q tests/ ;;
+  flink)      bash flink/lancer_flink.sh ;;
+  stats)      docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}" | tee docs/resultats/memoire.txt ;;
+  stop-streaming) $DC stop spark-streaming generateur ;;
+  start-streaming) $DC --profile streaming --profile generateur up -d ;;
+  down)       $DC --profile "*" down ;;
+  nettoyer)   $DC --profile "*" down -v; echo "Volumes (lakehouse, checkpoints, airflow) supprimés." ;;
+  *)
+    cat <<'EOF'
+Commandes : up | bootstrap [jours] | fraudes [type] [carte] | alertes | cassandra [carte] |
+            latence [s] | batch | dag [date] | test-dag [date] | evaluer [depuis] | mllib |
+            redemarrage | doublons | tests | flink | stats | stop-streaming | start-streaming |
+            down | nettoyer
+EOF
+    ;;
+esac
