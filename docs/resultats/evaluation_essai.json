@@ -1,0 +1,100 @@
+{
+  "transactions": 82088,
+  "fraudes_injectees_tx": 1099,
+  "regles": {
+    "montant_anormal": {
+      "vp": 306,
+      "fp": 9,
+      "fn": 2,
+      "vn": 81771,
+      "alertes_sur_fraude": 306,
+      "alertes": 315,
+      "precision_stricte": 0.9714,
+      "precision_large": 0.9714,
+      "rappel_transactions": 0.9935,
+      "episodes_injectes": 308,
+      "episodes_detectes": 306,
+      "rappel_episodes": 0.9935
+    },
+    "rafale": {
+      "vp": 54,
+      "fp": 5443,
+      "fn": 509,
+      "vn": 76082,
+      "alertes_sur_fraude": 87,
+      "alertes": 5497,
+      "precision_stricte": 0.0098,
+      "precision_large": 0.0158,
+      "rappel_transactions": 0.0959,
+      "episodes_injectes": 71,
+      "episodes_detectes": 52,
+      "rappel_episodes": 0.7324
+    },
+    "voyage_impossible": {
+      "vp": 78,
+      "fp": 4,
+      "fn": 6,
+      "vn": 82000,
+      "alertes_sur_fraude": 78,
+      "alertes": 82,
+      "precision_stricte": 0.9512,
+      "precision_large": 0.9512,
+      "rappel_transactions": 0.9286,
+      "episodes_injectes": 84,
+      "episodes_detectes": 78,
+      "rappel_episodes": 0.9286
+    },
+    "commercant_risque": {
+      "vp": 143,
+      "fp": 73,
+      "fn": 1,
+      "vn": 81871,
+      "alertes_sur_fraude": 145,
+      "alertes": 216,
+      "precision_stricte": 0.662,
+      "precision_large": 0.6713,
+      "rappel_transactions": 0.9931,
+      "episodes_injectes": 144,
+      "episodes_detectes": 143,
+      "rappel_episodes": 0.9931
+    }
+  },
+  "toutes_regles": {
+    "vp": 583,
+    "fp": 5489,
+    "fn": 516,
+    "vn": 75500,
+    "precision": 0.096,
+    "rappel": 0.5305
+  },
+  "sensibilite_rafale": [
+    {
+      "seuil_plus_de": 5,
+      "tx_au_dessus": 15986,
+      "dont_rafale_injectee": 451,
+      "precision_tx": 0.0282,
+      "rappel_episodes": 1.0
+    },
+    {
+      "seuil_plus_de": 6,
+      "tx_au_dessus": 7712,
+      "dont_rafale_injectee": 384,
+      "precision_tx": 0.0498,
+      "rappel_episodes": 1.0
+    },
+    {
+      "seuil_plus_de": 8,
+      "tx_au_dessus": 1456,
+      "dont_rafale_injectee": 244,
+      "precision_tx": 0.1676,
+      "rappel_episodes": 0.9577
+    },
+    {
+      "seuil_plus_de": 10,
+      "tx_au_dessus": 372,
+      "dont_rafale_injectee": 116,
+      "precision_tx": 0.3118,
+      "rappel_episodes": 0.7183
+    }
+  ]
+}
