@@ -1,0 +1,23 @@
+Carte C0042 -> clé de partition P53ae853316aa52d7 (20 lignes, cohérence LOCAL_ONE)
+ #  ts (UTC)                    montant  ville       comm. tx_id
+ 1  2026-12-11 15:05:09.786      330.13  Marrakech   M064  d7df5f87-a3ef-45f8-9379-0b427884d870
+ 2  2026-12-11 15:05:09.580      422.96  Marrakech   M075  46f47943-9730-464c-964b-ef94a0b3b443
+ 3  2026-12-11 15:05:04.349       47.12  Marrakech   M086  16e5be2b-29bd-40ec-b3f3-286f842e4ab6
+ 4  2026-12-11 15:04:52.838      230.72  Marrakech   M050  e312a165-a2d2-469a-863f-f527581add90
+ 5  2026-12-11 15:04:37.984      116.44  Marrakech   M077  61f2452d-228c-4b2a-b9fc-c424f39069da
+ 6  2026-12-11 15:03:51.604      144.30  Marrakech   M018  664b1d7b-2bfa-4223-a26c-1180cd819cb7
+ 7  2026-12-11 15:03:48.657       43.29  Marrakech   M030  1cfb641e-6545-42a7-a58c-ee011e1f5df4
+ 8  2026-12-11 15:03:45.876      164.86  Marrakech   M062  ac9a8986-85ce-4e85-8bce-5d53c0a78398
+ 9  2026-12-11 15:03:43.285      443.35  Marrakech   M013  5de6e594-f64a-4a97-a47d-82e3e691e127
+10  2026-12-11 15:03:09.139       48.27  Marrakech   M046  a0618cb7-4420-4fe2-8f1a-54d2dd80efb1
+11  2026-12-11 15:03:07.177      622.02  Marrakech   M025  62405a00-5546-406a-bfb0-d60eec2d9299
+12  2026-12-11 15:02:44.272      116.90  Marrakech   M006  fb277d5f-a990-4457-86d3-27395c9e3eea
+13  2026-12-11 15:02:17.798      171.17  Marrakech   M034  2793db77-43ef-461b-a672-868d0c0a2fed
+14  2026-12-11 15:01:38.655      291.49  Marrakech   M022  c6c05d9d-aea9-4ed6-bcbf-43ef0bf70cd9
+15  2026-12-11 15:01:36.125       21.04  Marrakech   M078  ffb3ff9f-74ae-4c1d-8736-81b074ad2216
+16  2026-12-11 15:01:04.806      242.01  Marrakech   M035  55b732ab-ff5f-408e-b3cf-3083a3ce93c1
+17  2026-12-11 15:00:44.785      106.38  Marrakech   M034  9465ff3d-e338-4c8e-a928-3345606a5a1b
+18  2026-12-11 15:00:19.688       78.17  Marrakech   M090  a7b44192-de6a-44c7-b542-0118845add24
+19  2026-12-11 15:00:17.048       98.02  Marrakech   M087  2a35a30e-a657-4544-863f-d17d60db47e2
+20  2026-12-11 14:59:28.165       79.51  Marrakech   M006  7c233f3e-27c5-4d30-8e3a-3c5ef1ef7a60
+Ordre décroissant vérifié : True
