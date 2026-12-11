@@ -1,18 +1,18 @@
 % Fichier généré par rapport/generer_valeurs.py, ne pas modifier.
-\newcommand{\LatPcinquante}{--}
-\newcommand{\LatPquatrevingtquinze}{--}
-\newcommand{\LatPquatrevingtdixneuf}{--}
-\newcommand{\LatMax}{--}
-\newcommand{\LatSousCinq}{--}
-\newcommand{\LatEchantillon}{0}
-\newcommand{\RedAttendues}{210\,689}
-\newcommand{\RedBronze}{210\,689}
+\newcommand{\LatPcinquante}{2\,502}
+\newcommand{\LatPquatrevingtquinze}{3\,609}
+\newcommand{\LatPquatrevingtdixneuf}{4\,358}
+\newcommand{\LatMax}{4\,871}
+\newcommand{\LatSousCinq}{100{,}0\,\%}
+\newcommand{\LatEchantillon}{335}
+\newcommand{\RedAttendues}{140\,686}
+\newcommand{\RedBronze}{140\,686}
 \newcommand{\RedDoublons}{0}
 \newcommand{\RedManquantes}{0}
-\newcommand{\RedAlertesKafka}{10\,080}
-\newcommand{\RedAlertesDistinctes}{6\,107}
+\newcommand{\RedAlertesKafka}{778}
+\newcommand{\RedAlertesDistinctes}{778}
 \newcommand{\RedAlertesDoublons}{0}
 \newcommand{\DagResultat}{Résultat (\code{docs/resultats/test\_dag\_2026-12-10.txt}) : idempotence vérifiée, contrôle bloquant vérifié, retour à l'état sain vérifié.}
-\newcommand{\FlinkResultat}{La comparaison de latence n'a pas encore été exécutée.}
-\newcommand{\MllibResultat}{Le modèle n'a pas encore été évalué.}
-\newcommand{\MemoireResultat}{La consommation mémoire n'a pas encore été mesurée.}
+\newcommand{\FlinkResultat}{Mesurées en même temps sur la règle rafale, les latences valent : Spark p50 2\,435~ms et p95 3\,552~ms ; Flink p50 1\,708~ms et p95 2\,237~ms. Flink traite chaque événement dès son arrivée, sans attendre la fin d'un micro-batch.}
+\newcommand{\MllibResultat}{Sur l'échantillon de test (9\,273 transactions, dont 88 fraudes), nous obtenons une AUC-PR de 0{,}5423. Au seuil de 0,5, le modèle a une précision de 20{,}2\,\% pour un rappel de 80{,}7\,\%. Sur les mêmes transactions, l'union des règles donne 8{,}4\,\% de précision pour 64{,}8\,\% de rappel.}
+\newcommand{\MemoireResultat}{Pendant le streaming, les conteneurs occupent au total 4{,}9~Go (\code{spark-streaming} 2146~Mo, \code{cassandra-1} 1449~Mo, \code{kafka-2} 460~Mo, \code{kafka-3} 418~Mo, \code{kafka-1} 418~Mo, \code{dashboard} 136~Mo, \code{generateur} 13~Mo).}
