@@ -1,0 +1,67 @@
+﻿# PayTanja — script unique pour Windows PowerShell. Équivalent bash : run.sh
+#   .\run.ps1 up          installe et démarre tout (une commande)
+#   .\run.ps1 help        liste des commandes
+# Fonctionne dans un dossier dont le chemin contient des espaces (ex. "Master SITBD").
+param([Parameter(Position = 0)][string]$Commande = "help",
+      [Parameter(Position = 1)][string]$Arg1 = "",
+      [Parameter(Position = 2)][string]$Arg2 = "")
+$ErrorActionPreference = "Stop"
+Set-Location -LiteralPath $PSScriptRoot
+
+function Invoke-Dc { docker compose @args; if ($LASTEXITCODE -ne 0) { throw "docker compose $args a échoué" } }
+
+function Initialize-Env {
+    if (-not (Test-Path -LiteralPath ".env")) {
+        $octets = New-Object byte[] 32
+        [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($octets)
+        $cle = -join ($octets | ForEach-Object { $_.ToString("x2") })
+        (Get-Content -LiteralPath ".env.example") -replace "remplacer_par_une_cle_aleatoire_de_64_hex", $cle |
+            Set-Content -LiteralPath ".env" -Encoding ascii
+        Write-Host ".env créé avec une clé de pseudonymisation aléatoire (non commitée)."
+    }
+}
+
+function Get-Hier { (Get-Date).ToUniversalTime().AddDays(-1).ToString("yyyy-MM-dd") }
+function Get-Aujourdhui { (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd") }
+
+switch ($Commande) {
+    "up" {
+        Initialize-Env
+        Invoke-Dc --profile kafka --profile cassandra --profile streaming --profile generateur --profile outils --profile dashboard build
+        Invoke-Dc --profile kafka --profile cassandra up -d
+        Invoke-Dc run --rm -T outils spark-submit batch/bootstrap_historique.py --jours 3 --tx-par-seconde 0.5
+        Invoke-Dc --profile streaming --profile generateur --profile dashboard up -d
+        Write-Host "PayTanja démarré. Tableau de bord : http://localhost:8501 — Spark UI : http://localhost:4040"
+    }
+    "bootstrap" { $j = if ($Arg1) { $Arg1 } else { "3" }; Invoke-Dc run --rm -T outils spark-submit batch/bootstrap_historique.py --jours $j --tx-par-seconde 0.5 }
+    "fraudes" {
+        $t = if ($Arg1) { $Arg1 } else { "tous" }
+        if ($Arg2) { Invoke-Dc run --rm -T client python generateur/injecter.py --type $t --carte $Arg2 }
+        else { Invoke-Dc run --rm -T client python generateur/injecter.py --type $t }
+    }
+    "alertes" { docker exec -it kafka-1 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-1:19092 --topic alertes }
+    "cassandra" { $c = if ($Arg1) { $Arg1 } else { "C0042" }; Invoke-Dc run --rm -T client python cassandra/derniers_paiements.py $c --hote cassandra-1 }
+    "latence" { $d = if ($Arg1) { $Arg1 } else { "120" }; Invoke-Dc run --rm -T client python evaluation/latence.py --duree $d --sortie docs/resultats/latence_spark.json }
+    "batch" { Invoke-Dc --profile batch up -d airflow; Write-Host "Airflow : http://localhost:8080" }
+    "dag" { $d = if ($Arg1) { $Arg1 } else { Get-Aujourdhui }; docker exec airflow airflow dags test paytanja_quotidien $d }
+    "test-dag" { $d = if ($Arg1) { $Arg1 } else { Get-Hier }; bash scripts/test_dag.sh $d }
+    "evaluer" { if ($Arg1) { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py --depuis $Arg1 } else { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py } }
+    "mllib" { Invoke-Dc run --rm -T outils spark-submit evaluation/mllib_score.py }
+    "redemarrage" { bash scripts/test_redemarrage.sh }
+    "doublons" { Invoke-Dc run --rm -T outils python scripts/verifier_doublons.py }
+    "tests" { Invoke-Dc run --rm -T outils python -m pytest -q tests/ }
+    "flink" { bash flink/lancer_flink.sh }
+    "stats" { docker stats --no-stream --format "table {{.Name}}`t{{.CPUPerc}}`t{{.MemUsage}}`t{{.MemPerc}}" | Tee-Object -FilePath docs/resultats/memoire.txt }
+    "stop-streaming" { Invoke-Dc stop spark-streaming generateur }
+    "start-streaming" { Invoke-Dc --profile streaming --profile generateur up -d }
+    "down" { Invoke-Dc --profile "*" down }
+    "nettoyer" { Invoke-Dc --profile "*" down -v; Write-Host "Volumes (lakehouse, checkpoints, airflow) supprimés." }
+    default {
+        Write-Host @"
+Commandes : up | bootstrap [jours] | fraudes [type] [carte] | alertes | cassandra [carte] |
+            latence [s] | batch | dag [date] | test-dag [date] | evaluer [depuis] | mllib |
+            redemarrage | doublons | tests | flink | stats | stop-streaming | start-streaming |
+            down | nettoyer
+"@
+    }
+}
