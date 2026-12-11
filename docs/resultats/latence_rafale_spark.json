@@ -1,0 +1,39 @@
+{
+  "topic": "alertes",
+  "duree_s": 180,
+  "mesure_le": "2026-12-11T16:02:30.984963+00:00",
+  "definition": "CreateTime(alerte) - CreateTime(transaction), même horloge noyau",
+  "latence_kafka_a_kafka": {
+    "n": 291,
+    "p50_ms": 2435,
+    "p95_ms": 3552,
+    "p99_ms": 4222,
+    "min_ms": 1228,
+    "max_ms": 4429,
+    "moyenne_ms": 2448,
+    "part_sous_5s": 1.0
+  },
+  "latence_event_time_a_reception": {
+    "n": 294,
+    "p50_ms": 2451,
+    "p95_ms": 3563,
+    "p99_ms": 4223,
+    "min_ms": 1232,
+    "max_ms": 4433,
+    "moyenne_ms": 2463,
+    "part_sous_5s": 1.0
+  },
+  "alertes_sans_transaction_vue": 3,
+  "par_regle": {
+    "rafale": {
+      "n": 291,
+      "p50_ms": 2435,
+      "p95_ms": 3552,
+      "p99_ms": 4222,
+      "min_ms": 1228,
+      "max_ms": 4429,
+      "moyenne_ms": 2448,
+      "part_sous_5s": 1.0
+    }
+  }
+}
