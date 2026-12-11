@@ -23,12 +23,15 @@ docker compose run --rm -T client python evaluation/latence.py --topic alertes -
 docker compose run --rm -T client python evaluation/latence.py --topic alertes_flink \
   --duree "$DUREE" --sortie docs/resultats/latence_rafale_flink.json > /tmp/lat_flink.log 2>&1 &
 wait
-python - <<'EOF'
+PYTHONUTF8=1 python - <<'EOF'
 import json
 s = json.load(open("docs/resultats/latence_rafale_spark.json"))["latence_kafka_a_kafka"]
 f = json.load(open("docs/resultats/latence_rafale_flink.json"))["latence_kafka_a_kafka"]
 lignes = ["| Moteur (règle rafale) | Alertes | p50 | p95 | p99 | max |", "|---|---:|---:|---:|---:|---:|"]
 for nom, d in (("Spark Structured Streaming (micro-batch)", s), ("Flink SQL (OVER, event time)", f)):
+    if not d.get("n"):
+        lignes.append(f"| {nom} | 0 | aucune alerte mesurée (voir les logs du job) | | | |")
+        continue
     lignes.append(f"| {nom} | {d['n']} | {d['p50_ms']} ms | {d['p95_ms']} ms | {d['p99_ms']} ms | {d['max_ms']} ms |")
 txt = "\n".join(lignes) + "\n"
 print(txt)
