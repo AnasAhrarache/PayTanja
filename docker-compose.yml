@@ -173,7 +173,9 @@ services:
     mem_limit: 2560m
     ports: ["4040:4040"]
     command: ["spark-submit", "--driver-memory", "1g", "/opt/paytanja/streaming/app.py"]
-    restart: "no"
+    # Relance automatique si le job s'arrête sur erreur (ex. Kafka injoignable plus de 60 s
+    # après une mise en veille) : la reprise depuis le checkpoint est sans perte ni doublon.
+    restart: on-failure
 
   # Conteneur à usage ponctuel : bootstrap, vérifications, évaluation, tests
   #   docker compose run --rm outils python ...
@@ -202,6 +204,7 @@ services:
       - .:/opt/paytanja
     command: ["python", "generateur/producteur.py"]
     stop_grace_period: 40s
+    restart: on-failure
 
   # Client Python léger (injection de fraudes, requête Cassandra, latence)
   client:
@@ -227,6 +230,7 @@ services:
     command: ["streamlit", "run", "dashboard/app.py", "--server.port=8501",
               "--server.address=0.0.0.0", "--server.headless=true",
               "--browser.gatherUsageStats=false"]
+    restart: on-failure
 
   # Batch quotidien : Airflow 3.3 (mode standalone, SQLite) + spark-submit local
   airflow:
