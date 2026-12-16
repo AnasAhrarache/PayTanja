@@ -1,7 +1,7 @@
 # PayTanja — détection de fraude en temps réel
 
 Mini-projet du module **Big Data & Clusters Distribués** (Pr. H. Zili), Master SITBD — FSTT, Université Abdelmalek Essaâdi, Tanger.
-Binôme : **Anas Ahrarache** et *[nom du binôme — à compléter]*.
+Binôme : **Anas Ahrarache** et **Mohamed Ait Ezzaouite**.
 
 PayTanja (application de paiement fictive du cours) détecte les paiements suspects au moment où ils se produisent, conserve un historique fiable pour l'audit et produit chaque jour des indicateurs pour le service des risques. Toutes les données sont générées.
 
