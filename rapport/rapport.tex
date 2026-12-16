@@ -203,6 +203,30 @@ L'alerte porte le \code{tx\_id} de la sixième transaction. Nous n'en émettons 
 
 Pour le voyage impossible, nous émettons au plus une alerte par carte et par période de 30~minutes.
 
+Le c\oe ur de la logique, appelé par \code{applyInPandasWithState} pour chaque carte, est une fonction Python pure, testable sans Spark :
+\begin{lstlisting}[language=Python,basicstyle=\ttfamily\scriptsize,caption={Extrait de \code{streaming/regles.py} : rafale et voyage impossible}]
+for tx in sorted(nouvelles, key=lambda x: (x["ts_ms"], x["tx_id"])):
+    if tx["tx_id"] in deja_vus:          # rejeu / doublon : ignoré (pas de 2e alerte)
+        continue
+    t = tx["ts_ms"]
+    # Rafale : nombre de transactions dans (t - 60 s, t], celle-ci comprise
+    nb = 1 + sum(1 for e in evts if t - FENETRE_RAFALE_MS < e[0] <= t)
+    rafale = False
+    if nb > SEUIL_RAFALE:
+        if not rafale_en_cours:          # une seule alerte par épisode
+            rafale = True
+            rafale_en_cours = True
+    else:
+        rafale_en_cours = False
+    # Voyage impossible : une transaction à moins de 30 min et à plus de 300 km
+    for e in evts:
+        if abs(t - e[0]) < FENETRE_VOYAGE_MS:
+            d = haversine_km(tx["lat"], tx["lon"], e[2], e[3])
+            ...
+# Purge : on ne garde que les 30 dernières minutes d'event time
+evts = [e for e in evts if e[0] > t_max - FENETRE_VOYAGE_MS]
+\end{lstlisting}
+
 \subsection{Montant anormal : jointure flux--table statique}
 
 La moyenne de chaque carte provient de la table Iceberg \code{gold.moyenne\_carte}. Une table statique jointe à un flux n'est normalement lue qu'une seule fois. Pour prendre en compte le batch nocturne, le job vérifie chaque minute l'identifiant du dernier snapshot Iceberg de la table, et la relit s'il a changé. Il n'y a donc jamais besoin de redémarrer le job ; cela coûte une lecture de métadonnées par minute.
@@ -218,6 +242,19 @@ Deux pièges subsistent :
 La requête \code{detection} enchaîne les micro-batchs sans délai (trigger à 0~s). Chaque micro-batch ne lance qu'un seul job Spark. Ce job met à jour l'état, puis collecte vers le driver les quelques dizaines de lignes du lot. Le driver applique ensuite les deux règles sans état et publie les alertes avec un producteur Kafka idempotent. Il vide ce producteur avant de valider le micro-batch.
 
 Nous avons aussi activé l'ordonnanceur \code{FAIR} : sans lui, les petits jobs de détection attendraient derrière les \code{MERGE} Iceberg des autres requêtes.
+
+L'interface de Spark (port 4040) montre les trois requêtes indépendantes et leur débit (figure~\ref{fig:sparkui}).
+
+\begin{figure}[H]\centering
+\fbox{\includegraphics[width=0.48\linewidth]{../docs/captures/spark_ui_requetes.jpg}}\hfill
+\fbox{\includegraphics[width=0.48\linewidth]{../docs/captures/spark_ui_detection_debit.jpg}}
+\caption{Spark UI : les trois requêtes de streaming en cours (à gauche) et le débit de la requête \code{detection} (à droite). Le pic à environ 900~enregistrements/s est le rattrapage du retard après un redémarrage, puis le débit se stabilise à environ 25~tx/s.}\label{fig:sparkui}
+\end{figure}
+
+\begin{figure}[H]\centering
+\fbox{\includegraphics[width=0.75\linewidth]{../docs/captures/spark_ui_detection_duree_lots.jpg}}
+\caption{Spark UI : nombre de lignes et durée des micro-batchs de \code{detection}. Avant l'arrivée des données, les lots presque vides durent 1 à 2~s. Le pic correspond au rattrapage du retard. En régime établi (25~tx/s), un lot dure 3 à 4~s, ce qui explique une latence p50 d'environ 3~s.}
+\end{figure}
 
 Chaque alerte publiée dans le topic \code{alertes} porte le \code{tx\_id}, la règle, le score, la carte pseudonymisée et l'heure de l'événement. Voici deux alertes lues avec le consommateur console de Kafka (\code{.\textbackslash run.ps1 alertes}) :
 \begin{lstlisting}[style=terminal,caption={Alertes lues dans le topic \code{alertes} (\code{docs/resultats/alertes\_console.txt})}]
@@ -265,6 +302,25 @@ Doublons dans la table Iceberg des alertes & \RedAlertesDoublons \\
 \end{tabular}
 \caption{Arrêt brutal puis reprise du job Spark}\label{tab:redemarrage}
 \end{table}
+
+\paragraph{Contenu des tables.} Le tableau~\ref{tab:volumes} donne le volume des tables Iceberg le 16~décembre. Dans la table des alertes, chaque règle compte exactement autant de lignes que de \code{tx\_id} distincts : le \code{MERGE} empêche tout doublon, même si le topic Kafka en contient.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lr@{\hspace{2.5em}}lrr}
+\toprule
+Table & Lignes & Alertes par règle & Lignes & \code{tx\_id} distincts \\
+\midrule
+\code{bronze.transactions} & 223\,948 & \code{rafale} & 6\,138 & 6\,138 \\
+\code{bronze.alertes} & 6\,862 & \code{montant\_anormal} & 348 & 348 \\
+\code{silver.transactions} & 160\,508 & \code{commercant\_risque} & 279 & 279 \\
+\code{gold.kpi\_jour\_ville} & 24 & \code{voyage\_impossible} & 128 & 128 \\
+\code{gold.moyenne\_carte} & 500 & & & \\
+\bottomrule
+\end{tabular}
+\caption{Volumétrie des tables Iceberg et alertes par règle (\code{scripts/extraits\_lakehouse.py}, \code{docs/resultats/extraits\_lakehouse.txt})}\label{tab:volumes}
+\end{table}
+
+Les métadonnées d'Iceberg révèlent aussi le problème des petits fichiers. Les partitions écrites par le bootstrap en batch tiennent en un seul fichier Parquet de 43\,200 lignes. Celle du 11~décembre, écrite par le streaming toutes les 15~s, en compte 156 pour 60\,380 lignes. En production, une compaction (\code{rewrite\_data\_files}) planifiée dans Airflow s'impose.
 
 \subsection{Cassandra : les 20 dernières transactions}
 
@@ -316,6 +372,25 @@ Le DAG \code{paytanja\_quotidien} s'exécute chaque nuit à 2~h, pour la veille.
   \end{itemize}
 \end{enumerate}
 
+\begin{lstlisting}[language=Python,basicstyle=\ttfamily\scriptsize,caption={Extrait de \code{airflow/dags/paytanja\_quotidien.py}}]
+@dag(schedule="0 2 * * *", start_date=datetime(2026, 12, 1), catchup=False,
+     max_active_runs=1, default_args={"retries": 2, "retry_delay": timedelta(minutes=5)})
+def paytanja_quotidien():
+    @task.bash
+    def bronze_vers_silver(ds=None) -> str:
+        return f"{SUBMIT} {JOBS}/silver_transactions.py --date {ds}"
+
+    @task.bash(retries=0)   # un contrôle qualité qui échoue ne doit pas être réessayé
+    def controle_qualite(ds=None) -> str:
+        return f"{SUBMIT} {JOBS}/controle_qualite.py --date {ds}"
+
+    @task.bash
+    def silver_vers_gold(ds=None) -> str:
+        return f"{SUBMIT} {JOBS}/gold_kpi.py --date {ds}"
+
+    bronze_vers_silver() >> controle_qualite() >> silver_vers_gold()
+\end{lstlisting}
+
 \paragraph{Idempotence.} Silver et \code{kpi\_jour\_ville} remplacent la partition du jour (\code{overwritePartitions}). \code{moyenne\_carte} est recalculée entièrement.
 
 Notre premier test d'idempotence a échoué : les empreintes de \code{moyenne\_carte} différaient d'une exécution à l'autre. La cause est l'addition en virgule flottante, qui n'est pas associative : son résultat dépend de l'ordre d'arrivée des partitions. Nous calculons désormais sommes et moyennes en \code{decimal(18,2)}.
@@ -355,6 +430,49 @@ CONTRÔLE BLOQUANT : OK (Gold inchangé, même snapshot)
 RETOUR À L'ÉTAT SAIN : OK
 \end{lstlisting}
 
+Nous avons reproduit l'échec dans l'interface d'Airflow : deux lignes invalides injectées dans Bronze pour le 10~décembre, puis exécution du DAG (figure~\ref{fig:echec}). \code{controle\_qualite} échoue et \code{silver\_vers\_gold} passe en \code{upstream\_failed} : Gold n'est pas touché. Nous avons ensuite retiré les lignes et relancé le DAG, qui est revenu au vert.
+
+\begin{figure}[H]\centering
+\fbox{\includegraphics[width=0.46\linewidth]{../docs/captures/airflow_echec_controle_grille.jpg}}\hfill
+\fbox{\includegraphics[width=0.50\linewidth]{../docs/captures/airflow_echec_controle_graphe.jpg}}
+\caption{Contrôle qualité bloquant dans Airflow : vue en grille (à gauche ; en rouge la tâche en échec, en orange la tâche bloquée) et graphe de l'exécution (à droite)}\label{fig:echec}
+\end{figure}
+
+L'historique des snapshots Iceberg rend l'idempotence visible (tableau~\ref{tab:snapshots}). Chaque exécution du DAG produit un \code{overwrite} qui remplace exactement les 6~lignes de la partition (6~ajoutées, 6~supprimées) au lieu de les ajouter. L'exécution qui a échoué au contrôle qualité n'apparaît pas : elle n'a créé aucun snapshot.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{llcrr}
+\toprule
+Commit & Snapshot & Opération & Ajoutées & Supprimées \\
+\midrule
+2026-12-16 18:08:12 & 7960138814544362208 & overwrite & 6 & 6 \\
+2026-12-11 16:30:19 & 4216517853930457609 & overwrite & 6 & -- \\
+2026-12-11 16:26:45 & 1999917469836222436 & overwrite & 6 & 6 \\
+2026-12-11 16:20:39 & 8274810590240472593 & overwrite & 6 & 6 \\
+2026-12-11 16:18:11 & 1054807841956869854 & overwrite & 6 & 6 \\
+\bottomrule
+\end{tabular}
+\caption{Cinq derniers snapshots de \code{gold.kpi\_jour\_ville} (table \code{.snapshots} d'Iceberg). Le snapshot du 11 à 16:30 est le premier calcul du jour du 11 : aucune ligne à remplacer.}\label{tab:snapshots}
+\end{table}
+
+Le tableau~\ref{tab:gold} montre le résultat produit par Gold pour le 11~décembre.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Ville & Transactions & Montant total (MAD) & Montant anormal & Rafale & Voyage & Commerçant \\
+\midrule
+Agadir & 6\,014 & 2\,103\,301,66 & 18 & 402 & 17 & 19 \\
+Casablanca & 4\,746 & 1\,720\,162,59 & 20 & 305 & 0 & 11 \\
+Fès & 4\,676 & 1\,848\,609,97 & 15 & 291 & 5 & 16 \\
+Marrakech & 4\,758 & 1\,711\,855,54 & 20 & 283 & 5 & 12 \\
+Rabat & 5\,361 & 2\,147\,462,38 & 17 & 326 & 2 & 12 \\
+Tanger & 5\,353 & 2\,055\,507,74 & 23 & 354 & 3 & 16 \\
+\bottomrule
+\end{tabular}
+\caption{Table \code{gold.kpi\_jour\_ville} pour le 11~décembre : volume, montant total et alertes par règle, par ville}\label{tab:gold}
+\end{table}
+
 % --------------------------------------------------------------------------
 \section{Évaluation}
 
@@ -384,6 +502,22 @@ Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alerte
   \item le rappel \emph{par épisode} vaut 1 pour un scénario si au moins une alerte le touche ; le rappel par transaction compte chaque transaction frauduleuse.
 \end{itemize}
 
+Silver associe à chaque transaction la vérité terrain du générateur et les alertes reçues. Le tableau~\ref{tab:silver} en montre un exemple par type de fraude ; la transaction de Tanger est le voyage impossible injecté à la main sur la carte C0042.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{llrlllcccc}
+\toprule
+\code{tx\_id} & Carte & Montant & Ville & Heure & Fraude injectée & M & R & V & C \\
+\midrule
+f5d922ff\ldots & P75cf7c0\ldots & 219,90 & Marrakech & 16:06:19 & commerçant & & & & $\times$ \\
+b5dbfc45\ldots & Pbb0d3b4\ldots & 16\,078,28 & Casablanca & 16:06:26 & montant & $\times$ & & & \\
+fbe08c6b\ldots & P556fa97\ldots & 167,55 & Fès & 16:06:29 & rafale & & $\times$ & & \\
+9fafa24c\ldots & Pf8744d8\ldots & 375,78 & Tanger & 16:08:27 & voyage & & & $\times$ & \\
+\bottomrule
+\end{tabular}
+\caption{Extrait de \code{silver.transactions} (11~décembre) : colonnes d'alerte M = montant anormal, R = rafale, V = voyage impossible, C = commerçant à risque}\label{tab:silver}
+\end{table}
+
 \input{evaluation}
 
 \graphique{figures/precision_rappel.pdf}{0.9}{Précision stricte et rappel par épisode de chaque règle}
@@ -408,6 +542,26 @@ Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alerte
 \capture{../docs/captures/tableau_de_bord_alertes.jpg}{0.8}{Tableau de bord : les dernières alertes, filtrables par règle. On y voit une alerte « montant anormal » de 14\,762,71~MAD.}
 
 \graphique{figures/spark_flink.pdf}{0.9}{Règle rafale : latence de Spark et de Flink, mesurées simultanément pendant 180~s. Flink émet plus d'alertes, car il n'a pas de déduplication par épisode.}
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\scriptsize,caption={Extrait de \code{flink/rafale.sql}}]
+-- source Kafka : WATERMARK FOR ts_evt AS ts_evt - INTERVAL '1' SECOND
+INSERT INTO alertes_flink
+SELECT tx_id, 'rafale', 1.0, carte_id, ts, nb_1min, CURRENT_TIMESTAMP
+FROM (
+  SELECT tx_id, carte_id, ts,
+         COUNT(*) OVER (PARTITION BY carte_id ORDER BY ts_evt
+              RANGE BETWEEN INTERVAL '1' MINUTE PRECEDING AND CURRENT ROW) AS nb_1min
+  FROM transactions)
+WHERE nb_1min > 5;
+\end{lstlisting}
+\end{minipage}
+
+\begin{figure}[H]\centering
+\begin{minipage}[c]{0.40\linewidth}\centering\fbox{\includegraphics[width=0.96\linewidth]{../docs/captures/flink_job_en_cours.jpg}}\end{minipage}\hfill
+\begin{minipage}[c]{0.56\linewidth}\centering\fbox{\includegraphics[width=0.97\linewidth]{../docs/captures/flink_graphe_job.jpg}}\end{minipage}
+\caption{Interface de Flink : le job \code{paytanja-rafale-flink} en cours (à gauche) et son graphe (à droite) : source Kafka, répartition par carte (HASH), agrégat \code{OVER}, puis écriture dans \code{alertes\_flink}}
+\end{figure}
 
 \graphique{figures/mllib.pdf}{0.9}{Précision et rappel du score MLlib selon le seuil, comparés à l'union des règles, sur le même jeu de test}
 
@@ -434,8 +588,20 @@ La correction de fond reste de resynchroniser l'horloge de l'hôte.
 
 \paragraph{Latence des micro-batchs.} Notre première version mettait 2 à 3,5~s par micro-batch, avec un p95 de 10~s. Elle passait par plusieurs jobs Spark, des jointures distribuées et un state store RocksDB avec 6 partitions. Nous avons ramené chaque micro-batch à un seul job, construit les alertes sur le driver et activé l'ordonnanceur FAIR. Avec ces changements, le p95 est descendu sous 5~s.
 
+\paragraph{Reprise après cinq jours d'arrêt.} Le 11~décembre à 17:30, après la vérification finale, Kafka est devenu injoignable plus de 60~s (mise en veille de la machine). Le job Spark s'est arrêté sur une erreur et rien ne l'a relancé. Quand nous avons redémarré la pile le 16, deux problèmes sont apparus :
+\begin{itemize}
+  \item \textbf{Perte par rétention.} La configuration du cours fixe la rétention Kafka à 72~h (\code{KAFKA\_LOG\_RETENTION\_HOURS}). Le générateur avait continué à produire après l'arrêt de Spark, et ces messages ont été supprimés avant d'être lus. Les partitions Bronze du 12 au 15~décembre sont donc absentes. La leçon : la durée pendant laquelle un consommateur peut rester arrêté doit être inférieure à la rétention, et le retard des consommateurs (lag) doit être surveillé.
+  \item \textbf{Arrêt en boucle.} Les offsets du checkpoint n'existaient plus dans Kafka. Avec l'option par défaut \code{failOnDataLoss=true}, Spark refusait de continuer. Nous l'avons rendue configurable (variable \code{FAIL\_ON\_DATA\_LOSS}, par défaut \code{false}) : les messages sont perdus de toute façon, et bloquer le pipeline ne les ramène pas. Spark journalise un avertissement et reprend au plus ancien offset disponible.
+\end{itemize}
+Nous avons aussi ajouté \code{restart: on-failure} aux conteneurs de streaming : Docker relance le job, qui reprend depuis son checkpoint sans perte ni doublon. Après la reprise, le système retrouve ses performances (figure~\ref{fig:reprise}) ; une mesure de 120~s donne p50 2,79~s, p95 4,56~s et 98,7\,\% des alertes en moins de 5~s.
+
+\begin{figure}[H]\centering
+\fbox{\includegraphics[width=0.62\linewidth]{../docs/captures/tableau_de_bord_apres_reprise.jpg}}
+\caption{Tableau de bord le 16~décembre, après la reprise : 25,6~tx/s, latence p50 2,70~s, p95 3,92~s, 100\,\% des alertes en moins de 5~s}\label{fig:reprise}
+\end{figure}
+
 % --------------------------------------------------------------------------
-\section{Limites et perspectives}
+\section{Limites et perspectives}\label{sec:limites}
 
 \Limites
 
