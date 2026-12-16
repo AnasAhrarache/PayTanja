@@ -90,11 +90,17 @@ def log(msg: str) -> None:
 
 
 def lire_kafka(spark: SparkSession, topic: str, max_offsets: int) -> DataFrame:
+    # failOnDataLoss : si les offsets du checkpoint n'existent plus dans Kafka (le job est resté
+    # arrêté plus longtemps que la rétention de 72 h et Kafka a supprimé les messages non lus),
+    # Spark refuse par défaut de continuer et le job s'arrête en boucle.
+    # Ces messages sont perdus de toute façon : on continue avec un WARN dans les logs.
+    # FAIL_ON_DATA_LOSS=true rétablit l'arrêt (comportement prudent, à préférer en production).
     return (spark.readStream.format("kafka")
             .option("kafka.bootstrap.servers", BOOTSTRAP)
             .option("subscribe", topic)
             .option("startingOffsets", "earliest")
             .option("maxOffsetsPerTrigger", max_offsets)
+            .option("failOnDataLoss", os.environ.get("FAIL_ON_DATA_LOSS", "false"))
             .load())
 
 
