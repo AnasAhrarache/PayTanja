@@ -16,7 +16,17 @@
 \lstset{basicstyle=\ttfamily\small,columns=fullflexible,breaklines=true,frame=single,
         rulecolor=\color{gray!50},keywordstyle=\bfseries,showstringspaces=false,
         literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {â}{{\^a}}1 {ç}{{\c c}}1
-                 {ù}{{\`u}}1 {ô}{{\^o}}1 {î}{{\^i}}1 {É}{{\'E}}1 {→}{{$\rightarrow$}}1}
+                 {ù}{{\`u}}1 {ô}{{\^o}}1 {î}{{\^i}}1 {É}{{\'E}}1 {→}{{$\rightarrow$}}1
+                 {Ô}{{\^O}}1 {À}{{\`A}}1 {È}{{\`E}}1 {Ê}{{\^E}}1}
+\lstdefinestyle{terminal}{basicstyle=\ttfamily\scriptsize,backgroundcolor=\color{gray!7},
+        frame=single,rulecolor=\color{gray!40},breaklines=true,columns=fixed}
+\usepackage{float}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\capture}[3]{% fichier, largeur, légende
+  \begin{figure}[H]\centering\fbox{\includegraphics[width=#2\linewidth]{#1}}\caption{#3}\end{figure}}
+\newcommand{\graphique}[3]{%
+  \begin{figure}[H]\centering\includegraphics[width=#2\linewidth]{#1}\caption{#3}\end{figure}}
 \usepackage{microtype}
 \setlength{\emergencystretch}{2em}
 \newcommand{\code}[1]{\texttt{#1}}
@@ -144,7 +154,24 @@ Le topic \code{transactions} compte 6 partitions avec un facteur de réplication
 
 \paragraph{Durabilité.} Le producteur du chapitre~5 utilise \code{acks=all} et \code{enable.idempotence=true}, et les topics imposent \code{min.insync.replicas=2}. Une écriture n'est acquittée que lorsque deux répliques l'ont reçue. La panne d'un broker ne fait donc perdre aucune donnée et n'interrompt pas les écritures. Un réessai du producteur ne crée pas de doublon, puisque chaque message porte un numéro de séquence.
 
-Le topic \code{alertes} a 3 partitions et un facteur de réplication de~3.
+Le topic \code{alertes} a 3 partitions et un facteur de réplication de~3. La sortie de \code{kafka-topics.sh --describe} montre les leaders répartis sur les trois brokers et des ISR complets :
+\begin{lstlisting}[style=terminal,caption={Description des topics (\code{docs/resultats/topics.txt})}]
+Topic: transactions  PartitionCount: 6  ReplicationFactor: 3  Configs: min.insync.replicas=2
+  Partition: 0  Leader: 2  Replicas: 2,3,1  Isr: 2,3,1
+  Partition: 1  Leader: 3  Replicas: 3,1,2  Isr: 3,1,2
+  Partition: 2  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
+  Partition: 3  Leader: 3  Replicas: 3,1,2  Isr: 3,1,2
+  Partition: 4  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
+  Partition: 5  Leader: 2  Replicas: 2,3,1  Isr: 2,3,1
+Topic: alertes       PartitionCount: 3  ReplicationFactor: 3  Configs: min.insync.replicas=2
+\end{lstlisting}
+
+Le générateur publie son débit toutes les 40~s environ. Pendant la vérification finale, il a tenu 25~tx/s sans erreur, avec un retard d'envoi maximal de 21~ms :
+\begin{lstlisting}[style=terminal,caption={Journal du générateur (\code{docker logs generateur})}]
+Producteur PayTanja -> transactions @ kafka-1:19092,kafka-2:19092,kafka-3:19092, 25.0 tx/s, pseudonymisation=oui
+[16:06:29] confirmés=254 erreurs=0 fraudes_tx=8 débit=25.3 tx/s épisodes={'montant_anormal': 2, 'rafale': 1, 'voyage_impossible': 0, 'commercant_risque': 1} itération_max=0.026s retard_envoi_max=0.021s
+[16:07:09] confirmés=1287 erreurs=0 fraudes_tx=20 débit=25.8 tx/s épisodes={'montant_anormal': 3, 'rafale': 2, 'voyage_impossible': 3, 'commercant_risque': 1} itération_max=0.024s retard_envoi_max=0.021s
+\end{lstlisting}
 
 % --------------------------------------------------------------------------
 \section{Détection en temps réel}
@@ -192,7 +219,20 @@ La requête \code{detection} enchaîne les micro-batchs sans délai (trigger à 
 
 Nous avons aussi activé l'ordonnanceur \code{FAIR} : sans lui, les petits jobs de détection attendraient derrière les \code{MERGE} Iceberg des autres requêtes.
 
-Nous mesurons la latence comme l'écart entre l'horodatage Kafka de l'alerte et celui de la transaction, joints sur \code{tx\_id}. Les résultats sont au tableau~\ref{tab:latence}.
+Chaque alerte publiée dans le topic \code{alertes} porte le \code{tx\_id}, la règle, le score, la carte pseudonymisée et l'heure de l'événement. Voici deux alertes lues avec le consommateur console de Kafka (\code{.\textbackslash run.ps1 alertes}) :
+\begin{lstlisting}[style=terminal,caption={Alertes lues dans le topic \code{alertes} (\code{docs/resultats/alertes\_console.txt})}]
+{"tx_id": "2a7ab7fa-af07-4466-8691-1f415b02fea3", "score": 1.0, "carte_id": "Pae94f5bbc37448ee", "ts": "2026-12-11T16:06:49.768Z", "montant": 420.47, "ville": "Marrakech", "commercant_id": "M030", "regle": "rafale", "details": "{\"nb_transactions_1min\": 6}", "ts_alerte": "2026-12-11T16:06:54.269Z"}
+{"tx_id": "80338685-a90a-47eb-b3b5-9fe52a9f5274", "score": 1.0, "carte_id": "Pf09e949900c77498", "ts": "2026-12-11T16:06:45.728Z", "montant": 82.37, "ville": "Tanger", "commercant_id": "M074", "regle": "rafale", "details": "{\"nb_transactions_1min\": 6}", "ts_alerte": "2026-12-11T16:06:54.269Z"}
+\end{lstlisting}
+
+Le tableau de bord Streamlit (figure~\ref{fig:tdb}) affiche les mêmes alertes en continu, avec la latence de chacune.
+
+\begin{figure}[H]\centering
+\fbox{\includegraphics[width=0.8\linewidth]{../docs/captures/tableau_de_bord_indicateurs.jpg}}
+\caption{Tableau de bord pendant la vérification finale : 25,1~tx/s, latence p50 2,48~s, p95 3,60~s, 100\,\% des alertes en moins de 5~s ; à droite, la latence de chaque alerte}\label{fig:tdb}
+\end{figure}
+
+Nous mesurons la latence comme l'écart entre l'horodatage Kafka de l'alerte et celui de la transaction, joints sur \code{tx\_id}. Les résultats sont au tableau~\ref{tab:latence} et à la figure~\ref{fig:latence}.
 
 % --------------------------------------------------------------------------
 \section{Stockage}
@@ -244,6 +284,22 @@ SELECT * FROM paytanja.transactions_par_carte WHERE carte_id = ? LIMIT 20;
   \item Le TTL de 7~jours borne la taille des partitions : l'historique complet est dans Iceberg. La compaction par fenêtres de temps (TWCS) supprime ensuite des SSTables entières, sans compacter de tombstones.
 \end{itemize}
 
+La CLI \code{cassandra/derniers\_paiements.py} pseudonymise l'identifiant en clair, exécute la requête et vérifie l'ordre. Pendant la vérification finale, nous avons injecté les quatre types de fraude sur la carte C0042 ; on retrouve parmi ses 20 dernières transactions le paiement de voyage impossible (Tanger, ligne~10) :
+\begin{lstlisting}[style=terminal,caption={\code{.\textbackslash run.ps1 cassandra C0042} (\code{docs/resultats/cassandra\_C0042.txt}, extrait)}]
+Carte C0042 -> clé de partition Pf8744d8122610f50 (20 lignes, cohérence LOCAL_ONE)
+ #  ts (UTC)                    montant  ville       comm. tx_id
+ 1  2026-12-11 16:10:23.660       13.45  Marrakech   M026  2ad74477-e1a0-4b99-b3be-21015c6f9de7
+ 2  2026-12-11 16:10:03.784       70.27  Marrakech   M040  8ba3de28-e6f8-47a8-a7d2-10943bbe2fef
+ 3  2026-12-11 16:10:01.568        6.63  Marrakech   M034  fdce0975-d07d-485f-af86-f20cda47bdc5
+ 4  2026-12-11 16:09:46.358      547.77  Marrakech   M046  14ade6d3-4920-449c-97e6-074c94adedce
+ 5  2026-12-11 16:09:18.967     3347.30  Marrakech   M078  1bc50fca-ef76-4994-97a0-9f2fb04f14eb
+ ...
+10  2026-12-11 16:08:27.102      375.78  Tanger      M029  9fafa24c-ca9f-4fb4-93ee-17b3c37d65ea
+ ...
+20  2026-12-11 16:08:05.553      508.29  Marrakech   M021  abaa93c4-b15a-45b9-9ee9-ed77cb7300d1
+Ordre décroissant vérifié : True
+\end{lstlisting}
+
 Le keyspace du TP utilise \code{NetworkTopologyStrategy \{'dc\_tanger': 1\}}, car nous n'avons qu'un seul n\oe ud. En production, nous prendrions un facteur de réplication de 3 par datacenter, avec \code{LOCAL\_QUORUM} en écriture et en lecture. Comme $W + R = 2 + 2 > 3$, une lecture voit toujours la dernière écriture acquittée, et le cluster tolère la panne d'un n\oe ud sans payer la latence entre datacenters.
 
 % --------------------------------------------------------------------------
@@ -272,6 +328,33 @@ Le script \code{scripts/test\_dag.sh} vérifie les propriétés suivantes :
 \end{itemize}
 \DagResultat
 
+\begin{figure}[H]\centering
+\fbox{\includegraphics[width=0.48\linewidth]{../docs/captures/airflow_dag.jpg}}\hfill
+\fbox{\includegraphics[width=0.48\linewidth]{../docs/captures/airflow_vue_ensemble.jpg}}
+\caption{Interface d'Airflow : graphe du DAG \code{paytanja\_quotidien} (à gauche) et vue d'ensemble après la vérification finale, dernière exécution réussie, aucune tâche en échec (à droite)}
+\end{figure}
+
+\begin{lstlisting}[style=terminal,caption={Journal de \code{scripts/test\_dag.sh 2026-12-10} (\code{docs/resultats/test\_dag\_2026-12-10.txt}, extrait)}]
+### Exécution 1 du DAG pour 2026-12-10
+  tâche bronze_vers_silver -> success
+  tâche controle_qualite -> success
+  tâche silver_vers_gold -> success
+EMPREINTE silver=624b888fe3e0d4fa  gold_kpi=c310966dc4ea5a34  gold_moyenne=93f6209d56228157
+### Exécution 2 (même jour)
+EMPREINTE silver=624b888fe3e0d4fa  gold_kpi=c310966dc4ea5a34  gold_moyenne=93f6209d56228157
+IDEMPOTENCE : OK (contenu identique)
+### Injection de lignes invalides en Bronze puis exécution 3
+2 transactions invalides insérées en Bronze pour le 2026-12-10.
+CONTRÔLE QUALITÉ ÉCHOUÉ : 1 montants négatifs ou nuls; 1 villes hors référentiel
+  tâche bronze_vers_silver -> success
+  tâche controle_qualite -> failed
+  tâche silver_vers_gold -> upstream_failed
+CONTRÔLE BLOQUANT : OK (Gold inchangé, même snapshot)
+### Retrait des lignes invalides et exécution 4 (retour à l'état sain)
+  tâche silver_vers_gold -> success
+RETOUR À L'ÉTAT SAIN : OK
+\end{lstlisting}
+
 % --------------------------------------------------------------------------
 \section{Évaluation}
 
@@ -288,6 +371,11 @@ Kafka $\rightarrow$ alerte Kafka (Spark) & \LatPcinquante & \LatPquatrevingtquin
 \caption{Latence de détection (\LatEchantillon{} alertes)}\label{tab:latence}
 \end{table}
 
+\begin{figure}[H]\centering
+\includegraphics[width=0.9\linewidth]{figures/latence_par_regle.pdf}
+\caption{Latence par règle pendant 180~s de vérification finale (\code{docs/resultats/latence\_spark.json}). Tous les centiles restent sous l'objectif de 5~s.}\label{fig:latence}
+\end{figure}
+
 \subsection{Précision et rappel}
 
 Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alertes à la vérité terrain. Nous calculons deux précisions et deux rappels :
@@ -297,6 +385,9 @@ Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alerte
 \end{itemize}
 
 \input{evaluation}
+
+\graphique{figures/precision_rappel.pdf}{0.9}{Précision stricte et rappel par épisode de chaque règle}
+\graphique{figures/sensibilite_rafale.pdf}{0.9}{Sensibilité de la règle rafale au seuil : relever le seuil améliore la précision, au prix d'épisodes manqués}
 
 \subsection{Analyse critique}
 
@@ -314,11 +405,11 @@ Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alerte
   \item \textbf{Score MLlib} : une forêt aléatoire entraînée sur Silver. Variables : rapport du montant à la moyenne, nombre de transactions sur 20~s et sur 60~s, distance et vitesse depuis la transaction précédente, commerçant surveillé, heure et montant. Les données sont découpées dans le temps (70/30). \MllibResultat
 \end{itemize}
 
-\begin{figure}[h]
-  \centering
-  \includegraphics[width=0.75\linewidth]{../docs/captures/tableau_de_bord_indicateurs.jpg}
-  \caption{Tableau de bord Streamlit pendant la vérification finale}
-\end{figure}
+\capture{../docs/captures/tableau_de_bord_alertes.jpg}{0.8}{Tableau de bord : les dernières alertes, filtrables par règle. On y voit une alerte « montant anormal » de 14\,762,71~MAD.}
+
+\graphique{figures/spark_flink.pdf}{0.9}{Règle rafale : latence de Spark et de Flink, mesurées simultanément pendant 180~s. Flink émet plus d'alertes, car il n'a pas de déduplication par épisode.}
+
+\graphique{figures/mllib.pdf}{0.9}{Précision et rappel du score MLlib selon le seuil, comparés à l'union des règles, sur le même jeu de test}
 
 % --------------------------------------------------------------------------
 \section{Contraintes de la machine et difficultés}
@@ -330,6 +421,8 @@ Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alerte
   \item driver Spark : 1~Go, en \code{local[4]} avec 4 partitions de shuffle.
 \end{itemize}
 Les services sont regroupés en profils. \MemoireResultat
+
+\graphique{figures/memoire.pdf}{0.9}{Mémoire utilisée par chaque conteneur pendant le streaming, comparée à sa limite (\code{docker stats}, \code{docs/resultats/memoire.txt})}
 
 \paragraph{Horloge de la VM Docker.} Nos premières mesures montraient des latences négatives et des micro-batchs bloqués pendant environ 13~s. En cause : l'horloge de la VM WSL2 sautait de $+13{,}2$~s pendant quelques dizaines de millisecondes, toutes les 1 à 5~s. L'horloge Windows avait 13~s d'avance sur NTP, et le service de synchronisation était arrêté. Nous avons corrigé de trois façons :
 \begin{itemize}
@@ -375,6 +468,13 @@ Nous avons utilisé \emph{Claude Code}, l'assistant de programmation d'Anthropic
   \item exécuter les mesures.
 \end{itemize}
 Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'en expliquer chaque choix. Tous les résultats chiffrés de ce rapport proviennent d'exécutions réelles, dont les sorties sont dans \code{docs/resultats/}.
+
+\section{Tests unitaires}
+Les 23 tests \code{pytest} s'exécutent dans le conteneur Spark (\code{.\textbackslash run.ps1 tests}). Ils couvrent la distance haversine, la pseudonymisation, le générateur, les règles à état (rafale à cheval sur une minute, désordre, rejeu, épisodes, voyage), la construction des alertes et l'idempotence du \code{MERGE} Iceberg.
+\begin{lstlisting}[style=terminal,caption={Sortie de \code{pytest} pendant la vérification finale}]
+.......................                                                  [100%]
+23 passed in 37.04s
+\end{lstlisting}
 
 \section{Commandes principales}
 \begin{lstlisting}
