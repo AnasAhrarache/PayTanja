@@ -303,4 +303,4 @@ Chaque conteneur a une limite mémoire ; tas JVM réduits : Kafka `-Xmx384m` (×
 
 ## 11. Déclaration d'usage d'assistants IA
 
-Conformément à l'énoncé, nous déclarons avoir utilisé l'aide de Claude, l'assistant IA d'Anthropic, pendant ce projet : pour adapter le matériel du cours, écrire et déboguer une partie du code, et relire la documentation. Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'expliquer chacun de nos choix. Tous les résultats chiffrés proviennent d'exécutions réelles, enregistrées dans `docs/resultats/`.
+Conformément à l'énoncé, nous déclarons avoir utilisé l'aide de Claude, l'assistant IA d'Anthropic, pendant ce projet : pour adapter le matériel du cours, écrire et déboguer l'essentiel du code, et rédiger une première version de la documentation et du rapport. Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'expliquer chacun de nos choix. Tous les résultats chiffrés proviennent d'exécutions réelles, enregistrées dans `docs/resultats/`.
