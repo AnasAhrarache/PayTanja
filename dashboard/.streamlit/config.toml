@@ -1,0 +1,19 @@
+# Thème sombre de la console PayTanja (complété par le CSS de dashboard/style.py)
+[theme]
+base = "dark"
+primaryColor = "#9887ef"
+backgroundColor = "#0c111d"
+secondaryBackgroundColor = "#141b2b"
+textColor = "#e8ecf4"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = false
+
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true
+fileWatcherType = "none"
