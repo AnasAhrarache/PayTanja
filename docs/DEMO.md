@@ -50,7 +50,7 @@ La page Indicateurs montre l'état de chaque tâche, le résultat du contrôle q
 
 ## 6. Qualité de détection (1 min) — page Qualité de détection
 
-Montrer la précision très basse de la règle rafale de l'énoncé, expliquer pourquoi (3 transactions par minute et par carte en trafic normal), puis la variante adaptative et la courbe selon le score minimal. Dire que les 100 % de « montant anormal » et « voyage impossible » viennent de fraudes simulées faciles à séparer.
+Montrer la précision très basse de la règle rafale de l'énoncé, expliquer pourquoi (3 transactions par minute et par carte en trafic normal), puis la variante adaptative et la courbe selon le score minimal. Dire que les bons résultats de « montant anormal » et « voyage impossible » viennent de fraudes simulées faciles à séparer.
 
 ## Plan B
 

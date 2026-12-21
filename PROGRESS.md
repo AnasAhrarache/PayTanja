@@ -25,7 +25,8 @@
 - [x] Rapport LaTeX (4 pts)
 - [x] Bonus : voyage impossible, commerçant à risque, dashboard, pseudonymisation + note 09-08, Flink SQL + latence, MLlib
 - [x] Déclaration d'usage de l'IA dans README et rapport
-- [ ] Script de démo prêt et répété
+- [x] Script de démo prêt (`run.ps1 demo`, `docs/DEMO.md`)
+- [ ] Démo répétée par le binôme
 
 ## Phases
 
@@ -49,3 +50,7 @@
 - 2026-12-11 : phase 5 — MLlib : AUC-PR 0,62, seuil 0,9 → précision 58,5 %, rappel 58,8 % (règles : 10,7 % / 56,7 %). Flink : zstd-jni manquant (topic en zstd) → ajouté ; rafale p50 1 708 ms / p95 2 237 ms contre Spark 2 435 / 3 552 ms. Note loi 09-08 écrite. Captures du tableau de bord : à faire en phase 7.
 - 2026-12-11 : phase 7 — vérification finale depuis un état vide (nettoyer + .env supprimé + up) : up 137 s ; 25,3 tx/s ; 23 tests OK ; latence p50 2,50 s / p95 3,61 s / 100 % < 5 s ; Cassandra 20 lignes décroissantes ; kill → 0 doublon 0 perte (140 686 = 129 600 + 11 086) ; DAG idempotent + contrôle bloquant + retour sain ; évaluation sur 30 908 tx ; mémoire ≈ 4,9 Gio ; captures dans docs/captures. Rafales manquées (6/27) expliquées par la déduplication d'épisode (alerte de fond 20–80 s avant).
 - 2026-12-16 : nom du binôme ajouté (Mohamed Ait Ezzaouite). Reste pour l'utilisateur : répéter la démo, resynchroniser l'horloge Windows (w32tm /resync en admin).
+- 2026-12-21 : tableau de bord refait en cinq pages ; injection des 4 fraudes par clics réels : 2,4 à 3,4 s ; Kafka et Cassandra arrêtés : bandeaux, aucune page en erreur. `restart: unless-stopped` sur les services permanents.
+- 2026-12-21 : rafale adaptative (k = 2,5 choisi sur les 11 et 16 décembre) et scores gradués. L'ancien test `score == 1.0` devient `0 < score <= 1`. 32 tests.
+- 2026-12-21 : vérification finale depuis un état vide : nettoyer + up 156 s ; 25 tx/s ; p50 2,46 s, p95 3,60 s, 100 % < 5 s ; kill → 0 doublon, 0 perte (142 792 = 129 600 + 13 192) ; DAG idempotent et bloquant ; mémoire ≈ 4,8 Gio ; évaluation sur 61 806 tx : précision d'ensemble 10,8 % → 33,5 % avec la variante. Horloge Windows synchronisée (0,04 s).
+- 2026-12-21 : constat : voyage impossible 88,3 % / 82,8 % sur 40 min (100 % sur 20 min le 11) : déduplication de 30 min, 36 erreurs sur 36 expliquées.
