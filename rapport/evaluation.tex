@@ -1,18 +1,20 @@
 % Fichier généré par rapport/generer_valeurs.py, ne pas modifier.
-\begin{table}[h]\centering\small
+\begin{table}[h]\centering\small\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lrrrrrrr}
 \toprule
 Règle & VP & FP & FN & Préc. stricte & Préc. large & Rappel tx & Rappel épisodes \\
 \midrule
-Montant anormal & 113 & 0 & 0 & 100{,}0\,\% & 100{,}0\,\% & 100{,}0\,\% & 100{,}0\,\% (113/113) \\
-Rafale & 21 & 1\,940 & 195 & 1{,}1\,\% & 1{,}4\,\% & 9{,}7\,\% & 77{,}8\,\% (21/27) \\
-Voyage impossible & 32 & 0 & 0 & 100{,}0\,\% & 100{,}0\,\% & 100{,}0\,\% & 100{,}0\,\% (32/32) \\
-Commerçant à risque & 53 & 33 & 1 & 61{,}6\,\% & 61{,}6\,\% & 98{,}2\,\% & 98{,}2\,\% (53/54) \\
+Montant anormal & 229 & 4 & 0 & 98{,}3\,\% & 98{,}3\,\% & 100{,}0\,\% & 100{,}0\,\% (229/229) \\
+Rafale (énoncé) & 38 & 4\,081 & 385 & 0{,}9\,\% & 1{,}8\,\% & 9{,}0\,\% & 71{,}7\,\% (38/53) \\
+Rafale adaptative & 42 & 916 & 381 & 4{,}4\,\% & 5{,}1\,\% & 9{,}9\,\% & 79{,}2\,\% (42/53) \\
+Voyage impossible & 106 & 14 & 22 & 88{,}3\,\% & 88{,}3\,\% & 82{,}8\,\% & 82{,}8\,\% (106/128) \\
+Commerçant à risque & 122 & 70 & 0 & 63{,}5\,\% & 64{,}6\,\% & 100{,}0\,\% & 100{,}0\,\% (122/122) \\
 \midrule
-Toutes règles & 219 & 1\,964 & 196 & \multicolumn{2}{c}{10{,}0\,\%} & 52{,}8\,\% & -- \\
+Quatre règles de l'énoncé & 497 & 4\,128 & 405 & \multicolumn{2}{c}{10{,}8\,\%} & 55{,}1\,\% & -- \\
+Avec la rafale adaptative & 499 & 993 & 403 & \multicolumn{2}{c}{33{,}5\,\%} & 55{,}3\,\% & -- \\
 \bottomrule
 \end{tabular}
-\caption{Précision et rappel par règle (30\,908 transactions, 415 frauduleuses)}
+\caption{Précision et rappel par règle (61\,806 transactions, 902 frauduleuses)}
 \end{table}
 
 \begin{table}[h]\centering\small
@@ -20,11 +22,28 @@ Toutes règles & 219 & 1\,964 & 196 & \multicolumn{2}{c}{10{,}0\,\%} & 52{,}8\,\
 \toprule
 Seuil (plus de $n$ tx/min) & Tx au-dessus & Précision (tx) & Rappel (épisodes) \\
 \midrule
-5 & 5\,555 & 3{,}0\,\% & 100{,}0\,\% \\
-6 & 2\,634 & 5{,}4\,\% & 100{,}0\,\% \\
-8 & 457 & 18{,}2\,\% & 92{,}6\,\% \\
-10 & 109 & 33{,}9\,\% & 55{,}6\,\% \\
+5 & 11\,594 & 2{,}6\,\% & 100{,}0\,\% \\
+6 & 5\,354 & 4{,}7\,\% & 100{,}0\,\% \\
+8 & 985 & 15{,}7\,\% & 94{,}3\,\% \\
+10 & 243 & 27{,}6\,\% & 56{,}6\,\% \\
 \bottomrule
 \end{tabular}
 \caption{Sensibilité de la règle rafale au seuil (recalcul en batch sur Silver)}
+\end{table}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{r@{\hspace{2em}}rrr@{\hspace{2em}}rrr}
+\toprule
+ & \multicolumn{3}{c}{Règle de l'énoncé} & \multicolumn{3}{c}{Variante adaptative} \\
+Score minimal & Alertes & Précision & Rappel & Alertes & Précision & Rappel \\
+\midrule
+0{,}5 & 4\,119 & 0{,}9\,\% & 71{,}7\,\% & 958 & 4{,}4\,\% & 79{,}2\,\% \\
+0{,}6 & 3\,419 & 0{,}9\,\% & 60{,}4\,\% & 527 & 7{,}4\,\% & 73{,}6\,\% \\
+0{,}7 & 862 & 1{,}7\,\% & 28{,}3\,\% & 237 & 15{,}2\,\% & 67{,}9\,\% \\
+0{,}8 & 131 & 7{,}6\,\% & 18{,}9\,\% & 80 & 38{,}8\,\% & 58{,}5\,\% \\
+0{,}85 & 44 & 18{,}2\,\% & 15{,}1\,\% & 53 & 56{,}6\,\% & 56{,}6\,\% \\
+0{,}9 & 14 & 35{,}7\,\% & 9{,}4\,\% & 21 & 76{,}2\,\% & 30{,}2\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Alertes de rafale gardées selon leur score (rappel par épisode)}\label{tab:score}
 \end{table}

@@ -1,18 +1,36 @@
 % Fichier généré par rapport/generer_valeurs.py, ne pas modifier.
-\newcommand{\LatPcinquante}{2\,502}
-\newcommand{\LatPquatrevingtquinze}{3\,609}
-\newcommand{\LatPquatrevingtdixneuf}{4\,358}
-\newcommand{\LatMax}{4\,871}
+\newcommand{\LatPcinquante}{2\,456}
+\newcommand{\LatPquatrevingtquinze}{3\,603}
+\newcommand{\LatPquatrevingtdixneuf}{3\,993}
+\newcommand{\LatMax}{4\,373}
 \newcommand{\LatSousCinq}{100{,}0\,\%}
-\newcommand{\LatEchantillon}{335}
-\newcommand{\RedAttendues}{140\,686}
-\newcommand{\RedBronze}{140\,686}
+\newcommand{\LatEchantillon}{658}
+\newcommand{\EvalTx}{61\,806}
+\newcommand{\ScoreConseille}{0{,}85}
+\newcommand{\FixePrecision}{0{,}9\,\%}
+\newcommand{\FixeRappel}{71{,}7\,\%}
+\newcommand{\FixeFP}{4\,081}
+\newcommand{\AdaptFP}{916}
+\newcommand{\AdaptPrecision}{4{,}4\,\%}
+\newcommand{\AdaptRappel}{79{,}2\,\%}
+\newcommand{\FixeFiltreePrecision}{18{,}2\,\%}
+\newcommand{\FixeFiltreeRappel}{15{,}1\,\%}
+\newcommand{\AdaptFiltreePrecision}{56{,}6\,\%}
+\newcommand{\AdaptFiltreeRappel}{56{,}6\,\%}
+\newcommand{\EnoncePrecision}{10{,}8\,\%}
+\newcommand{\EnonceRappel}{55{,}1\,\%}
+\newcommand{\VariantePrecision}{33{,}5\,\%}
+\newcommand{\VarianteRappel}{55{,}3\,\%}
+\newcommand{\InjectionLatences}{montant anormal 3{,}03~s, commerçant à risque 3{,}30~s, rafale 2{,}43~s, voyage impossible 3{,}43~s}
+\newcommand{\NbTests}{32}
+\newcommand{\RedAttendues}{142\,792}
+\newcommand{\RedBronze}{142\,792}
 \newcommand{\RedDoublons}{0}
 \newcommand{\RedManquantes}{0}
-\newcommand{\RedAlertesKafka}{778}
-\newcommand{\RedAlertesDistinctes}{778}
+\newcommand{\RedAlertesKafka}{1\,790}
+\newcommand{\RedAlertesDistinctes}{1\,790}
 \newcommand{\RedAlertesDoublons}{0}
-\newcommand{\DagResultat}{Résultat (\code{docs/resultats/test\_dag\_2026-12-10.txt}) : idempotence vérifiée, contrôle bloquant vérifié, retour à l'état sain vérifié.}
+\newcommand{\DagResultat}{Résultat (\code{docs/resultats/test\_dag\_2026-12-20.txt}) : idempotence vérifiée, contrôle bloquant vérifié, retour à l'état sain vérifié.}
 \newcommand{\FlinkResultat}{Mesurées en même temps sur la règle rafale, les latences valent : Spark p50 2\,435~ms et p95 3\,552~ms ; Flink p50 1\,708~ms et p95 2\,237~ms. Flink traite chaque événement dès son arrivée, sans attendre la fin d'un micro-batch.}
-\newcommand{\MllibResultat}{Sur l'échantillon de test (9\,273 transactions, dont 88 fraudes), nous obtenons une AUC-PR de 0{,}5423. Au seuil de 0,5, le modèle a une précision de 20{,}2\,\% pour un rappel de 80{,}7\,\%. Sur les mêmes transactions, l'union des règles donne 8{,}4\,\% de précision pour 64{,}8\,\% de rappel.}
-\newcommand{\MemoireResultat}{Pendant le streaming, les conteneurs occupent au total 4{,}9~Go (\code{spark-streaming} 2146~Mo, \code{cassandra-1} 1449~Mo, \code{kafka-2} 460~Mo, \code{kafka-3} 418~Mo, \code{kafka-1} 418~Mo, \code{dashboard} 136~Mo, \code{generateur} 13~Mo).}
+\newcommand{\MllibResultat}{Sur l'échantillon de test (28\,747 transactions, dont 404 fraudes), nous obtenons une AUC-PR de 0{,}6682. Au seuil de 0,5, le modèle a une précision de 42{,}4\,\% pour un rappel de 76{,}5\,\%. Sur les mêmes transactions, l'union des règles donne 10{,}8\,\% de précision pour 58{,}4\,\% de rappel.}
+\newcommand{\MemoireResultat}{Pendant le streaming, les conteneurs occupent au total 4{,}8~Go (\code{spark-streaming} 2130~Mo, \code{cassandra-1} 1445~Mo, \code{kafka-3} 457~Mo, \code{kafka-2} 417~Mo, \code{kafka-1} 414~Mo, \code{dashboard} 41~Mo, \code{generateur} 13~Mo).}

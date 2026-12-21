@@ -95,7 +95,7 @@ Une transaction suit le chemin suivant :
     \item \code{bronze} écrit les transactions dans la table Iceberg Bronze et dans Cassandra ;
     \item \code{alertes\_iceberg} recopie le topic \code{alertes} dans une table Iceberg.
   \end{itemize}
-  \item Chaque nuit, Airflow calcule Silver, contrôle la qualité, puis calcule Gold. La table Gold des montants moyens par carte sert ensuite de référence à la règle « montant anormal ».
+  \item Chaque nuit, Airflow calcule Silver, contrôle la qualité, puis calcule Gold. La table Gold des profils de carte (montant moyen, seuil de rafale) sert ensuite de référence aux règles « montant anormal » et « rafale adaptative ».
 \end{enumerate}
 
 Nous avons séparé la détection des écritures Iceberg pour une raison simple : un commit Iceberg coûte 1 à 3~s. Placé dans la même requête, il retarderait chaque alerte d'autant.
@@ -138,9 +138,10 @@ Règle & Scénario injecté & Condition de détection \\
 \code{rafale} & 8 paiements en $\approx$ 20~s & plus de 5 transactions de la carte en 1~min \\
 \code{voyage\_impossible} & un paiement légitime, puis un paiement à plus de 300~km quelques minutes après & 2 villes à plus de 300~km en moins de 30~min (haversine) \\
 \code{commercant\_risque} & 1 paiement chez un commerçant surveillé & commerçant sur la liste \\
+\code{rafale\_adaptative} & (même scénario que \code{rafale}) & plus de transactions en 1~min que le seuil propre à la carte \\
 \bottomrule
 \end{tabularx}
-\caption{Scénarios et règles (les deux dernières sont des bonus)}
+\caption{Scénarios et règles. Les deux premières sont obligatoires ; la dernière est notre variante de la rafale.}
 \end{table}
 
 % --------------------------------------------------------------------------
@@ -160,17 +161,17 @@ Topic: transactions  PartitionCount: 6  ReplicationFactor: 3  Configs: min.insyn
   Partition: 0  Leader: 2  Replicas: 2,3,1  Isr: 2,3,1
   Partition: 1  Leader: 3  Replicas: 3,1,2  Isr: 3,1,2
   Partition: 2  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
-  Partition: 3  Leader: 3  Replicas: 3,1,2  Isr: 3,1,2
-  Partition: 4  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
-  Partition: 5  Leader: 2  Replicas: 2,3,1  Isr: 2,3,1
+  Partition: 3  Leader: 1  Replicas: 1,3,2  Isr: 1,3,2
+  Partition: 4  Leader: 3  Replicas: 3,2,1  Isr: 3,2,1
+  Partition: 5  Leader: 2  Replicas: 2,1,3  Isr: 2,1,3
 Topic: alertes       PartitionCount: 3  ReplicationFactor: 3  Configs: min.insync.replicas=2
 \end{lstlisting}
 
-Le générateur publie son débit toutes les 40~s environ. Pendant la vérification finale, il a tenu 25~tx/s sans erreur, avec un retard d'envoi maximal de 21~ms :
+Le générateur affiche son débit toutes les 10~s. Pendant la vérification finale, il a tenu 25~tx/s sans erreur, avec un retard d'envoi maximal de 23~ms :
 \begin{lstlisting}[style=terminal,caption={Journal du générateur (\code{docker logs generateur})}]
 Producteur PayTanja -> transactions @ kafka-1:19092,kafka-2:19092,kafka-3:19092, 25.0 tx/s, pseudonymisation=oui
-[16:06:29] confirmés=254 erreurs=0 fraudes_tx=8 débit=25.3 tx/s épisodes={'montant_anormal': 2, 'rafale': 1, 'voyage_impossible': 0, 'commercant_risque': 1} itération_max=0.026s retard_envoi_max=0.021s
-[16:07:09] confirmés=1287 erreurs=0 fraudes_tx=20 débit=25.8 tx/s épisodes={'montant_anormal': 3, 'rafale': 2, 'voyage_impossible': 3, 'commercant_risque': 1} itération_max=0.024s retard_envoi_max=0.021s
+[15:16:07] confirmés=509 erreurs=0 fraudes_tx=3 débit=25.2 tx/s épisodes={'montant_anormal': 2, 'rafale': 0, 'voyage_impossible': 0, 'commercant_risque': 1} itération_max=0.025s retard_envoi_max=0.023s
+[15:21:37] confirmés=8826 erreurs=0 fraudes_tx=106 débit=25.1 tx/s épisodes={'montant_anormal': 35, 'rafale': 5, 'voyage_impossible': 16, 'commercant_risque': 24} itération_max=0.023s retard_envoi_max=0.021s
 \end{lstlisting}
 
 % --------------------------------------------------------------------------
@@ -192,7 +193,7 @@ Nous n'avons pas utilisé d'agrégation fenêtrée (\code{groupBy(window).count(
   \item Une agrégation produit un triplet (carte, fenêtre, compte) qui ne contient pas le \code{tx\_id}. Or l'alerte doit identifier la transaction.
 \end{enumerate}
 
-Nous utilisons \code{applyInPandasWithState} en mode \code{update}, avec un \code{EventTimeTimeout}. L'état de chaque carte contient ses transactions des 30 dernières minutes. La logique se trouve dans une fonction pure (\code{streaming/regles.py}), couverte par onze tests unitaires.
+Nous utilisons \code{applyInPandasWithState} en mode \code{update}, avec un \code{EventTimeTimeout}. L'état de chaque carte contient ses transactions des 30 dernières minutes. La logique se trouve dans une fonction pure (\code{streaming/regles.py}), couverte par des tests unitaires.
 
 \paragraph{Choix de la fenêtre.} Pour la rafale, nous ancrons la fenêtre sur chaque transaction : $(t-60\,\mathrm{s}, t]$. Comparons avec les deux alternatives classiques :
 \begin{itemize}
@@ -210,7 +211,8 @@ for tx in sorted(nouvelles, key=lambda x: (x["ts_ms"], x["tx_id"])):
         continue
     t = tx["ts_ms"]
     # Rafale : nombre de transactions dans (t - 60 s, t], celle-ci comprise
-    nb = 1 + sum(1 for e in evts if t - FENETRE_RAFALE_MS < e[0] <= t)
+    fenetre = [e[0] for e in evts if t - FENETRE_RAFALE_MS < e[0] <= t]
+    nb = 1 + len(fenetre)
     rafale = False
     if nb > SEUIL_RAFALE:
         if not rafale_en_cours:          # une seule alerte par épisode
@@ -237,9 +239,43 @@ Deux pièges subsistent :
   \item \textbf{Pollution de la moyenne.} Une fraude comptée dans la moyenne la gonfle, et masque ainsi les fraudes suivantes. Gold exclut donc les transactions qui ont déclenché une alerte \code{montant\_anormal}.
 \end{itemize}
 
+\subsection{Rafale adaptative : un seuil par carte}\label{sec:adaptative}
+
+La règle de l'énoncé applique le même seuil à toutes les cartes. Or nos cartes n'ont pas le même rythme : avec 25~tx/s pour 500 cartes, chacune fait environ 3 paiements par minute, et dépasse souvent 5 par hasard. Nous gardons cette règle telle quelle et nous ajoutons une variante, \code{rafale\_adaptative}, qui compare la carte à son propre passé.
+
+Le batch Gold mesure, à chaque transaction du jour traité, combien la carte en a fait pendant la minute écoulée. Il en tire une moyenne $\mu$ et un écart-type $\sigma$, puis un seuil :
+\[ \mathrm{seuil} = \max(5,\ \mu + 2{,}5\,\sigma) \]
+Le seuil ne descend jamais sous celui de l'énoncé, et une carte avec moins de 30 transactions dans la journée garde la valeur~5. Le job de streaming recharge ces seuils en même temps que les moyennes, sans redémarrer.
+
+L'alerte part quand le compte \emph{franchit} le seuil : il est au-dessus, alors qu'il était en dessous à la transaction précédente de la carte. On garde ainsi une alerte par épisode. L'état Spark n'a pas besoin de connaître le seuil ; il transmet seulement le compte précédent.
+
+Le coefficient 2,5 a été choisi sur des données antérieures (apprentissage des seuils sur le 11~décembre, comparaison de plusieurs valeurs sur une heure du 16~décembre), et non sur la période évaluée au paragraphe~\ref{sec:pr}. Après la vérification finale, le seuil médian est de 8,3 transactions par minute, et il va de 6,3 à 12,3 selon la carte.
+
+\subsection{Scores gradués}
+
+L'énoncé accepte un score fixe. Nous préférons un score qui dit \emph{de combien} la règle est dépassée, pour qu'un enquêteur puisse traiter d'abord les alertes les plus nettes. Toutes les règles utilisent la même formule, avec $x$ le rapport entre la valeur observée et le seuil :
+\[ \mathrm{score} = 1 - \frac{0{,}5}{x}, \qquad x \geq 1 \]
+Le score vaut 0,5 juste au seuil, 0,75 au double du seuil, et tend vers~1.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Règle & Rapport $x$ \\
+\midrule
+\code{montant\_anormal} & (montant / moyenne de la carte) / 10 \\
+\code{rafale}, \code{rafale\_adaptative} & cadence des 6 dernières transactions (par minute) / seuil \\
+\code{voyage\_impossible} & vitesse implicite / 600~km/h (300~km en 30~min) \\
+\code{commercant\_risque} & règle binaire : score~1 \\
+\bottomrule
+\end{tabularx}
+\caption{Rapport utilisé dans le score de chaque règle}
+\end{table}
+
+Pour la rafale, le nombre de transactions ne peut pas servir de score : à l'instant de l'alerte, il vaut toujours le seuil plus un. Nous utilisons donc la vitesse. Six paiements en 10~s donnent 36 par minute et un score de 0,93 ; six paiements étalés sur 55~s donnent un score de 0,62.
+
 \subsection{Publication des alertes et latence}
 
-La requête \code{detection} enchaîne les micro-batchs sans délai (trigger à 0~s). Chaque micro-batch ne lance qu'un seul job Spark. Ce job met à jour l'état, puis collecte vers le driver les quelques dizaines de lignes du lot. Le driver applique ensuite les deux règles sans état et publie les alertes avec un producteur Kafka idempotent. Il vide ce producteur avant de valider le micro-batch.
+La requête \code{detection} enchaîne les micro-batchs sans délai (trigger à 0~s). Chaque micro-batch ne lance qu'un seul job Spark. Ce job met à jour l'état, puis collecte vers le driver les quelques dizaines de lignes du lot. Le driver applique ensuite les règles qui comparent le lot à Gold ou à la liste de surveillance, calcule les scores et publie les alertes avec un producteur Kafka idempotent. Il vide ce producteur avant de valider le micro-batch.
 
 Nous avons aussi activé l'ordonnanceur \code{FAIR} : sans lui, les petits jobs de détection attendraient derrière les \code{MERGE} Iceberg des autres requêtes.
 
@@ -258,16 +294,11 @@ L'interface de Spark (port 4040) montre les trois requêtes indépendantes et le
 
 Chaque alerte publiée dans le topic \code{alertes} porte le \code{tx\_id}, la règle, le score, la carte pseudonymisée et l'heure de l'événement. Voici deux alertes lues avec le consommateur console de Kafka (\code{.\textbackslash run.ps1 alertes}) :
 \begin{lstlisting}[style=terminal,caption={Alertes lues dans le topic \code{alertes} (\code{docs/resultats/alertes\_console.txt})}]
-{"tx_id": "2a7ab7fa-af07-4466-8691-1f415b02fea3", "score": 1.0, "carte_id": "Pae94f5bbc37448ee", "ts": "2026-12-11T16:06:49.768Z", "montant": 420.47, "ville": "Marrakech", "commercant_id": "M030", "regle": "rafale", "details": "{\"nb_transactions_1min\": 6}", "ts_alerte": "2026-12-11T16:06:54.269Z"}
-{"tx_id": "80338685-a90a-47eb-b3b5-9fe52a9f5274", "score": 1.0, "carte_id": "Pf09e949900c77498", "ts": "2026-12-11T16:06:45.728Z", "montant": 82.37, "ville": "Tanger", "commercant_id": "M074", "regle": "rafale", "details": "{\"nb_transactions_1min\": 6}", "ts_alerte": "2026-12-11T16:06:54.269Z"}
+{"tx_id": "d056229c-cd7f-47b5-836c-a4479e1b3aac", "score": 0.784, "carte_id": "Pa807f7d8da94927f", "ts": "2026-12-21T15:16:21.674Z", "montant": 148.43, "ville": "Marrakech", "commercant_id": "M017", "regle": "rafale_adaptative", "details": "{\"nb_transactions_1min\": 6, \"seuil\": 5.0, \"duree_6tx_s\": 31.0}", "ts_alerte": "2026-12-21T15:16:27.172Z"}
+{"tx_id": "95c208fd-880f-4fab-85dd-45718fd211f3", "score": 1.0, "carte_id": "Pc9024ee77b640c15", "ts": "2026-12-21T15:16:01.086Z", "montant": 182.71, "ville": "Casablanca", "commercant_id": "M081", "regle": "commercant_risque", "details": "{\"motif\": \"suspicion de blanchiment\"}", "ts_alerte": "2026-12-21T15:16:23.780Z"}
 \end{lstlisting}
 
-Le tableau de bord Streamlit (figure~\ref{fig:tdb}) affiche les mêmes alertes en continu, avec la latence de chacune.
-
-\begin{figure}[H]\centering
-\fbox{\includegraphics[width=0.8\linewidth]{../docs/captures/tableau_de_bord_indicateurs.jpg}}
-\caption{Tableau de bord pendant la vérification finale : 25,1~tx/s, latence p50 2,48~s, p95 3,60~s, 100\,\% des alertes en moins de 5~s ; à droite, la latence de chaque alerte}\label{fig:tdb}
-\end{figure}
+Le tableau de bord (section~\ref{sec:tdb}) affiche les mêmes alertes en continu, avec la latence de chacune.
 
 Nous mesurons la latence comme l'écart entre l'horodatage Kafka de l'alerte et celui de la transaction, joints sur \code{tx\_id}. Les résultats sont au tableau~\ref{tab:latence} et à la figure~\ref{fig:latence}.
 
@@ -303,24 +334,24 @@ Doublons dans la table Iceberg des alertes & \RedAlertesDoublons \\
 \caption{Arrêt brutal puis reprise du job Spark}\label{tab:redemarrage}
 \end{table}
 
-\paragraph{Contenu des tables.} Le tableau~\ref{tab:volumes} donne le volume des tables Iceberg le 16~décembre. Dans la table des alertes, chaque règle compte exactement autant de lignes que de \code{tx\_id} distincts : le \code{MERGE} empêche tout doublon, même si le topic Kafka en contient.
+\paragraph{Contenu des tables.} Le tableau~\ref{tab:volumes} donne le volume des tables Iceberg à la fin de la vérification du 21~décembre. Dans la table des alertes, chaque règle compte exactement autant de lignes que de \code{tx\_id} distincts : le \code{MERGE} empêche tout doublon, même si le topic Kafka en contient.
 
 \begin{table}[H]\centering\small
 \begin{tabular}{lr@{\hspace{2.5em}}lrr}
 \toprule
 Table & Lignes & Alertes par règle & Lignes & \code{tx\_id} distincts \\
 \midrule
-\code{bronze.transactions} & 223\,948 & \code{rafale} & 6\,138 & 6\,138 \\
-\code{bronze.alertes} & 6\,862 & \code{montant\_anormal} & 348 & 348 \\
-\code{silver.transactions} & 160\,508 & \code{commercant\_risque} & 279 & 279 \\
-\code{gold.kpi\_jour\_ville} & 24 & \code{voyage\_impossible} & 128 & 128 \\
-\code{gold.moyenne\_carte} & 500 & & & \\
+\code{bronze.transactions} & 231\,138 & \code{rafale} & 6\,670 & 6\,670 \\
+\code{bronze.alertes} & 10\,631 & \code{rafale\_adaptative} & 3\,093 & 3\,093 \\
+\code{silver.transactions} & 225\,406 & \code{montant\_anormal} & 393 & 393 \\
+\code{gold.kpi\_jour\_ville} & 24 & \code{commercant\_risque} & 304 & 304 \\
+\code{gold.moyenne\_carte} & 500 & \code{voyage\_impossible} & 171 & 171 \\
 \bottomrule
 \end{tabular}
 \caption{Volumétrie des tables Iceberg et alertes par règle (\code{scripts/extraits\_lakehouse.py}, \code{docs/resultats/extraits\_lakehouse.txt})}\label{tab:volumes}
 \end{table}
 
-Les métadonnées d'Iceberg révèlent aussi le problème des petits fichiers. Les partitions écrites par le bootstrap en batch tiennent en un seul fichier Parquet de 43\,200 lignes. Celle du 11~décembre, écrite par le streaming toutes les 15~s, en compte 156 pour 60\,380 lignes. En production, une compaction (\code{rewrite\_data\_files}) planifiée dans Airflow s'impose.
+Les métadonnées d'Iceberg révèlent aussi le problème des petits fichiers. Les partitions écrites par le bootstrap en batch tiennent en un seul fichier Parquet de 43\,200 lignes. Celle du 21~décembre, écrite par le streaming toutes les 15~s, en compte 266 pour 101\,913 lignes. En production, une compaction (\code{rewrite\_data\_files}) planifiée dans Airflow s'impose.
 
 \subsection{Cassandra : les 20 dernières transactions}
 
@@ -340,19 +371,20 @@ SELECT * FROM paytanja.transactions_par_carte WHERE carte_id = ? LIMIT 20;
   \item Le TTL de 7~jours borne la taille des partitions : l'historique complet est dans Iceberg. La compaction par fenêtres de temps (TWCS) supprime ensuite des SSTables entières, sans compacter de tombstones.
 \end{itemize}
 
-La CLI \code{cassandra/derniers\_paiements.py} pseudonymise l'identifiant en clair, exécute la requête et vérifie l'ordre. Pendant la vérification finale, nous avons injecté les quatre types de fraude sur la carte C0042 ; on retrouve parmi ses 20 dernières transactions le paiement de voyage impossible (Tanger, ligne~10) :
+La CLI \code{cassandra/derniers\_paiements.py} pseudonymise l'identifiant en clair, exécute la requête et vérifie l'ordre. Pendant la vérification finale, nous avons injecté les quatre types de fraude sur la carte C0042 ; on retrouve parmi ses 20 dernières transactions le paiement de voyage impossible (Tanger, ligne~5) et le montant anormal (4\,131,06~MAD, ligne~13) :
 \begin{lstlisting}[style=terminal,caption={\code{.\textbackslash run.ps1 cassandra C0042} (\code{docs/resultats/cassandra\_C0042.txt}, extrait)}]
 Carte C0042 -> clé de partition Pf8744d8122610f50 (20 lignes, cohérence LOCAL_ONE)
  #  ts (UTC)                    montant  ville       comm. tx_id
- 1  2026-12-11 16:10:23.660       13.45  Marrakech   M026  2ad74477-e1a0-4b99-b3be-21015c6f9de7
- 2  2026-12-11 16:10:03.784       70.27  Marrakech   M040  8ba3de28-e6f8-47a8-a7d2-10943bbe2fef
- 3  2026-12-11 16:10:01.568        6.63  Marrakech   M034  fdce0975-d07d-485f-af86-f20cda47bdc5
- 4  2026-12-11 16:09:46.358      547.77  Marrakech   M046  14ade6d3-4920-449c-97e6-074c94adedce
- 5  2026-12-11 16:09:18.967     3347.30  Marrakech   M078  1bc50fca-ef76-4994-97a0-9f2fb04f14eb
+ 1  2026-12-21 15:21:29.863       24.52  Marrakech   M095  523dd479-e2eb-46cf-b129-17bc4a033176
+ 2  2026-12-21 15:21:11.127      737.42  Marrakech   M038  8285765a-ab18-4011-95b0-9ff08d81243a
+ 3  2026-12-21 15:21:09.871      108.36  Marrakech   M062  cd0ae0bc-989d-4ca5-a12c-e24f89bf0673
+ 4  2026-12-21 15:21:07.577       37.31  Marrakech   M021  f7857f58-9e72-4afa-957f-9df926541997
+ 5  2026-12-21 15:21:06.360      316.91  Tanger      M016  ad7ee321-6fa4-4413-b73c-07c997d772fa
+ 6  2026-12-21 15:21:06.141      355.29  Marrakech   M053  bf38a757-b656-4eab-8594-51502aa19515
  ...
-10  2026-12-11 16:08:27.102      375.78  Tanger      M029  9fafa24c-ca9f-4fb4-93ee-17b3c37d65ea
+13  2026-12-21 15:20:55.915     4131.06  Marrakech   M023  faa141ca-a0d4-48c5-a84d-4e3d4e596e3c
  ...
-20  2026-12-11 16:08:05.553      508.29  Marrakech   M021  abaa93c4-b15a-45b9-9ee9-ed77cb7300d1
+20  2026-12-21 15:19:22.584       90.21  Marrakech   M051  f0d8c84f-67a9-43d3-8690-02611c8ca4b5
 Ordre décroissant vérifié : True
 \end{lstlisting}
 
@@ -368,7 +400,7 @@ Le DAG \code{paytanja\_quotidien} s'exécute chaque nuit à 2~h, pour la veille.
   \item \code{silver\_vers\_gold} produit deux tables :
   \begin{itemize}
     \item \code{kpi\_jour\_ville} : par jour et par ville, le nombre de transactions, le montant total et le nombre d'alertes par règle ;
-    \item \code{moyenne\_carte} : le montant moyen de chaque carte sur 30~jours.
+    \item \code{moyenne\_carte} : le montant moyen de chaque carte sur 30~jours, et son seuil de rafale (section~\ref{sec:adaptative}).
   \end{itemize}
 \end{enumerate}
 
@@ -406,20 +438,21 @@ Le script \code{scripts/test\_dag.sh} vérifie les propriétés suivantes :
 \begin{figure}[H]\centering
 \fbox{\includegraphics[width=0.48\linewidth]{../docs/captures/airflow_dag.jpg}}\hfill
 \fbox{\includegraphics[width=0.48\linewidth]{../docs/captures/airflow_vue_ensemble.jpg}}
-\caption{Interface d'Airflow : graphe du DAG \code{paytanja\_quotidien} (à gauche) et vue d'ensemble après la vérification finale, dernière exécution réussie, aucune tâche en échec (à droite)}
+\caption{Interface d'Airflow : graphe du DAG \code{paytanja\_quotidien} (à gauche) et vue d'ensemble après la première vérification complète, dernière exécution réussie, aucune tâche en échec (à droite)}
 \end{figure}
 
-\begin{lstlisting}[style=terminal,caption={Journal de \code{scripts/test\_dag.sh 2026-12-10} (\code{docs/resultats/test\_dag\_2026-12-10.txt}, extrait)}]
-### Exécution 1 du DAG pour 2026-12-10
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[style=terminal,caption={Journal de \code{scripts/test\_dag.sh 2026-12-20} (\code{docs/resultats/test\_dag\_2026-12-20.txt}, extrait)}]
+### Exécution 1 du DAG pour 2026-12-20
   tâche bronze_vers_silver -> success
   tâche controle_qualite -> success
   tâche silver_vers_gold -> success
-EMPREINTE silver=624b888fe3e0d4fa  gold_kpi=c310966dc4ea5a34  gold_moyenne=93f6209d56228157
+EMPREINTE silver=624b888fe3e0d4fa  gold_kpi=3d8fab78b97feb0f  gold_moyenne=f3aaf9558f5dfc83
 ### Exécution 2 (même jour)
-EMPREINTE silver=624b888fe3e0d4fa  gold_kpi=c310966dc4ea5a34  gold_moyenne=93f6209d56228157
+EMPREINTE silver=624b888fe3e0d4fa  gold_kpi=3d8fab78b97feb0f  gold_moyenne=f3aaf9558f5dfc83
 IDEMPOTENCE : OK (contenu identique)
 ### Injection de lignes invalides en Bronze puis exécution 3
-2 transactions invalides insérées en Bronze pour le 2026-12-10.
+2 transactions invalides insérées en Bronze pour le 2026-12-20.
 CONTRÔLE QUALITÉ ÉCHOUÉ : 1 montants négatifs ou nuls; 1 villes hors référentiel
   tâche bronze_vers_silver -> success
   tâche controle_qualite -> failed
@@ -429,8 +462,9 @@ CONTRÔLE BLOQUANT : OK (Gold inchangé, même snapshot)
   tâche silver_vers_gold -> success
 RETOUR À L'ÉTAT SAIN : OK
 \end{lstlisting}
+\end{minipage}
 
-Nous avons reproduit l'échec dans l'interface d'Airflow : deux lignes invalides injectées dans Bronze pour le 10~décembre, puis exécution du DAG (figure~\ref{fig:echec}). \code{controle\_qualite} échoue et \code{silver\_vers\_gold} passe en \code{upstream\_failed} : Gold n'est pas touché. Nous avons ensuite retiré les lignes et relancé le DAG, qui est revenu au vert.
+Lors d'une première vérification, nous avons aussi reproduit l'échec dans l'interface d'Airflow : deux lignes invalides injectées dans Bronze pour le 10~décembre, puis exécution du DAG (figure~\ref{fig:echec}). \code{controle\_qualite} échoue et \code{silver\_vers\_gold} passe en \code{upstream\_failed} : Gold n'est pas touché. Nous avons ensuite retiré les lignes et relancé le DAG, qui est revenu au vert.
 
 \begin{figure}[H]\centering
 \fbox{\includegraphics[width=0.46\linewidth]{../docs/captures/airflow_echec_controle_grille.jpg}}\hfill
@@ -445,33 +479,73 @@ L'historique des snapshots Iceberg rend l'idempotence visible (tableau~\ref{tab:
 \toprule
 Commit & Snapshot & Opération & Ajoutées & Supprimées \\
 \midrule
-2026-12-16 18:08:12 & 7960138814544362208 & overwrite & 6 & 6 \\
-2026-12-11 16:30:19 & 4216517853930457609 & overwrite & 6 & -- \\
-2026-12-11 16:26:45 & 1999917469836222436 & overwrite & 6 & 6 \\
-2026-12-11 16:20:39 & 8274810590240472593 & overwrite & 6 & 6 \\
-2026-12-11 16:18:11 & 1054807841956869854 & overwrite & 6 & 6 \\
+2026-12-21 16:21:55 & 645123460743070574 & overwrite & 6 & 6 \\
+2026-12-21 15:37:26 & 2848918413613902985 & overwrite & 6 & -- \\
+2026-12-21 15:35:13 & 8536220152539399301 & overwrite & 6 & 6 \\
+2026-12-21 15:30:36 & 7204190493005287754 & overwrite & 6 & 6 \\
+2026-12-21 15:28:16 & 316264479413569366 & overwrite & 6 & 6 \\
 \bottomrule
 \end{tabular}
-\caption{Cinq derniers snapshots de \code{gold.kpi\_jour\_ville} (table \code{.snapshots} d'Iceberg). Le snapshot du 11 à 16:30 est le premier calcul du jour du 11 : aucune ligne à remplacer.}\label{tab:snapshots}
+\caption{Cinq derniers snapshots de \code{gold.kpi\_jour\_ville} (table \code{.snapshots} d'Iceberg). Le snapshot de 15:37 est le premier calcul de la journée du 21 : aucune ligne à remplacer.}\label{tab:snapshots}
 \end{table}
 
-Le tableau~\ref{tab:gold} montre le résultat produit par Gold pour le 11~décembre.
+Le tableau~\ref{tab:gold} montre le résultat produit par Gold pour le 21~décembre.
 
 \begin{table}[H]\centering\small
-\begin{tabular}{lrrrrrr}
+\begin{tabular}{lrrrrrrr}
 \toprule
-Ville & Transactions & Montant total (MAD) & Montant anormal & Rafale & Voyage & Commerçant \\
+Ville & Transactions & Total (MAD) & Montant & Rafale & R. adapt. & Voyage & Comm. \\
 \midrule
-Agadir & 6\,014 & 2\,103\,301,66 & 18 & 402 & 17 & 19 \\
-Casablanca & 4\,746 & 1\,720\,162,59 & 20 & 305 & 0 & 11 \\
-Fès & 4\,676 & 1\,848\,609,97 & 15 & 291 & 5 & 16 \\
-Marrakech & 4\,758 & 1\,711\,855,54 & 20 & 283 & 5 & 12 \\
-Rabat & 5\,361 & 2\,147\,462,38 & 17 & 326 & 2 & 12 \\
-Tanger & 5\,353 & 2\,055\,507,74 & 23 & 354 & 3 & 16 \\
+Agadir & 18\,358 & 6\,470\,800,39 & 69 & 1\,197 & 570 & 85 & 55 \\
+Casablanca & 14\,646 & 5\,574\,945,28 & 67 & 938 & 454 & 7 & 42 \\
+Fès & 14\,481 & 5\,824\,836,74 & 62 & 952 & 455 & 22 & 48 \\
+Marrakech & 14\,788 & 5\,124\,986,49 & 56 & 971 & 476 & 21 & 54 \\
+Rabat & 16\,961 & 6\,859\,712,09 & 55 & 1\,152 & 545 & 15 & 44 \\
+Tanger & 16\,572 & 6\,325\,869,83 & 61 & 1\,072 & 521 & 10 & 47 \\
 \bottomrule
 \end{tabular}
-\caption{Table \code{gold.kpi\_jour\_ville} pour le 11~décembre : volume, montant total et alertes par règle, par ville}\label{tab:gold}
+\caption{Table \code{gold.kpi\_jour\_ville} pour le 21~décembre : volume, montant total et alertes par règle, par ville. La rafale adaptative utilise le seuil~5 jusqu'au premier passage du DAG, à 15:38.}\label{tab:gold}
 \end{table}
+
+% --------------------------------------------------------------------------
+\section{Tableau de bord}\label{sec:tdb}
+
+Le tableau de bord (Streamlit et Plotly, \url{http://localhost:8501}) joue le rôle d'une console pour le service des risques. Il compte cinq pages. L'en-tête, commun à toutes, indique si Kafka, la détection et Cassandra répondent, ainsi que l'âge de la dernière alerte.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+Page & Contenu & Source \\
+\midrule
+Temps réel & débit, alertes, latence, activité par ville, fil d'alertes, injection de fraudes & topics Kafka \\
+Enquête carte & 20 dernières transactions, montants comparés à la moyenne, trajet, alertes passées & Cassandra, Iceberg \\
+Indicateurs & chiffres par jour et par ville, état du DAG, contrôle qualité & Iceberg Gold, Airflow \\
+Qualité de détection & précision, rappel, matrices de confusion, effet des seuils & \code{docs/resultats/} \\
+Système & réplication des topics, retard de lecture, mémoire & Kafka, checkpoints Spark \\
+\bottomrule
+\end{tabularx}
+\caption{Pages du tableau de bord et origine des données}
+\end{table}
+
+Le panneau « Injecter une fraude » sert à la démonstration. Il envoie un des quatre scénarios sur une carte choisie ou tirée au hasard, par le même topic et avec le même producteur fiable que le générateur ; la détection n'est pas prévenue. Le tableau de bord attend ensuite l'alerte et affiche la latence mesurée. Un test automatique clique sur les quatre boutons dans un vrai navigateur (\code{scripts/test\_injection\_dashboard.py}). Pendant la vérification finale, les quatre fraudes ont été détectées : \InjectionLatences.
+
+\capture{../docs/captures/tableau_de_bord_injection.png}{0.86}{Les quatre fraudes injectées depuis le tableau de bord, avec la latence de détection de chacune}
+
+\capture{../docs/captures/tableau_de_bord_temps_reel_complet.png}{0.6}{Page Temps réel le 21~décembre, avec les seuils adaptatifs actifs}
+
+\capture{../docs/captures/tableau_de_bord_indicateurs.png}{0.78}{Page Indicateurs}
+
+\capture{../docs/captures/tableau_de_bord_qualite_complet.png}{0.6}{Page Qualité de détection}
+
+\capture{../docs/captures/tableau_de_bord_enquete.png}{0.78}{Page Enquête carte}
+
+\capture{../docs/captures/tableau_de_bord_systeme.png}{0.78}{Page Système}
+
+Deux choix de conception méritent d'être justifiés.
+\begin{itemize}
+  \item \textbf{Lecture des tables Iceberg sans Spark.} La bibliothèque \code{pyiceberg} lit directement le dernier fichier de métadonnées de chaque table. Démarrer une session Spark pour afficher une page coûterait plus de 1~Go de mémoire.
+  \item \textbf{Aucune page ne dépend d'une seule source.} Si Kafka ou Cassandra ne répond pas, un bandeau l'indique et le reste de la page continue de fonctionner. Nous l'avons vérifié en arrêtant les trois brokers et Cassandra : les cinq pages s'affichent sans erreur, puis se rétablissent seules.
+\end{itemize}
 
 % --------------------------------------------------------------------------
 \section{Évaluation}
@@ -489,12 +563,14 @@ Kafka $\rightarrow$ alerte Kafka (Spark) & \LatPcinquante & \LatPquatrevingtquin
 \caption{Latence de détection (\LatEchantillon{} alertes)}\label{tab:latence}
 \end{table}
 
+Cette mesure est prise peu après le démarrage. Nous l'avons répétée après 70~minutes de fonctionnement, pour vérifier que la croissance de l'état ne ralentit pas la détection : p50 2,52~s, p95 3,73~s, toutes les alertes en moins de 5~s (174 alertes en 90~s).
+
 \begin{figure}[H]\centering
 \includegraphics[width=0.9\linewidth]{figures/latence_par_regle.pdf}
 \caption{Latence par règle pendant 180~s de vérification finale (\code{docs/resultats/latence\_spark.json}). Tous les centiles restent sous l'objectif de 5~s.}\label{fig:latence}
 \end{figure}
 
-\subsection{Précision et rappel}
+\subsection{Précision et rappel}\label{sec:pr}
 
 Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alertes à la vérité terrain. Nous calculons deux précisions et deux rappels :
 \begin{itemize}
@@ -502,26 +578,27 @@ Le script \code{evaluation/precision\_rappel.py} compare, sur Silver, les alerte
   \item le rappel \emph{par épisode} vaut 1 pour un scénario si au moins une alerte le touche ; le rappel par transaction compte chaque transaction frauduleuse.
 \end{itemize}
 
-Silver associe à chaque transaction la vérité terrain du générateur et les alertes reçues. Le tableau~\ref{tab:silver} en montre un exemple par type de fraude ; la transaction de Tanger est le voyage impossible injecté à la main sur la carte C0042.
+Silver associe à chaque transaction la vérité terrain du générateur et les alertes reçues. Le tableau~\ref{tab:silver} en montre un exemple par type de fraude.
 
 \begin{table}[H]\centering\small
-\begin{tabular}{llrlllcccc}
+\begin{tabular}{llrlllccccc}
 \toprule
-\code{tx\_id} & Carte & Montant & Ville & Heure & Fraude injectée & M & R & V & C \\
+\code{tx\_id} & Carte & Montant & Ville & Heure & Fraude injectée & M & R & A & V & C \\
 \midrule
-f5d922ff\ldots & P75cf7c0\ldots & 219,90 & Marrakech & 16:06:19 & commerçant & & & & $\times$ \\
-b5dbfc45\ldots & Pbb0d3b4\ldots & 16\,078,28 & Casablanca & 16:06:26 & montant & $\times$ & & & \\
-fbe08c6b\ldots & P556fa97\ldots & 167,55 & Fès & 16:06:29 & rafale & & $\times$ & & \\
-9fafa24c\ldots & Pf8744d8\ldots & 375,78 & Tanger & 16:08:27 & voyage & & & $\times$ & \\
+116d5f8e\ldots & Pc57ec3\ldots & 135,66 & Fès & 15:15:56 & commerçant & & & & & $\times$ \\
+87466cb5\ldots & P28f522\ldots & 6\,794,66 & Marrakech & 15:15:54 & montant & $\times$ & & & & \\
+96acf8ac\ldots & P30df89\ldots & 1\,184,04 & Casablanca & 15:19:48 & rafale & & $\times$ & $\times$ & & \\
+590aa752\ldots & P8c0acb\ldots & 298,11 & Fès & 15:17:57 & voyage & & & & $\times$ & \\
 \bottomrule
 \end{tabular}
-\caption{Extrait de \code{silver.transactions} (11~décembre) : colonnes d'alerte M = montant anormal, R = rafale, V = voyage impossible, C = commerçant à risque}\label{tab:silver}
+\caption{Extrait de \code{silver.transactions} (21~décembre) : colonnes d'alerte M = montant anormal, R = rafale, A = rafale adaptative, V = voyage impossible, C = commerçant à risque}\label{tab:silver}
 \end{table}
 
 \input{evaluation}
 
 \graphique{figures/precision_rappel.pdf}{0.9}{Précision stricte et rappel par épisode de chaque règle}
 \graphique{figures/sensibilite_rafale.pdf}{0.9}{Sensibilité de la règle rafale au seuil : relever le seuil améliore la précision, au prix d'épisodes manqués}
+\graphique{figures/courbe_score.pdf}{0.95}{Effet d'un filtre sur le score : précision et rappel des deux variantes de la rafale quand on ne garde que les alertes au-dessus d'un score minimal}
 
 \subsection{Analyse critique}
 
@@ -532,16 +609,15 @@ fbe08c6b\ldots & P556fa97\ldots & 167,55 & Fès & 16:06:29 & rafale & & $\times$
 
 \begin{itemize}
   \item \textbf{Règles voyage impossible et commerçant à risque} : décrites et évaluées ci-dessus.
-  \item \textbf{Tableau de bord Streamlit} : il lit le topic \code{alertes} en continu et affiche le débit, les alertes par règle, la latence p50/p95 et les 50 dernières alertes.
+  \item \textbf{Rafale adaptative et scores gradués} : décrits et évalués ci-dessus.
+  \item \textbf{Tableau de bord Streamlit} : console en cinq pages, présentée en section~\ref{sec:tdb}.
   \item \textbf{Pseudonymisation et loi 09-08} : le pseudonyme vaut
   \code{HMAC-SHA256(clé, carte\_id)}, tronqué à 64 bits, et il est calculé dès le producteur. Le calcul est déterministe, donc les règles par carte fonctionnent. Sans la clé, on ne peut pas remonter à la carte. Un SHA-256 sans clé, lui, se casserait par dictionnaire. La note de conformité (\code{docs/conformite\_loi\_09-08.md}) rappelle qu'une donnée pseudonymisée reste une donnée personnelle, et décrit les formalités auprès de la CNDP.
   \item \textbf{Flink SQL} : nous avons réécrit la règle rafale avec \code{COUNT(*) OVER (PARTITION BY carte\_id ORDER BY ts\_evt RANGE INTERVAL '1' MINUTE PRECEDING)}, et mesuré sa latence en même temps que celle de Spark. \FlinkResultat
   \item \textbf{Score MLlib} : une forêt aléatoire entraînée sur Silver. Variables : rapport du montant à la moyenne, nombre de transactions sur 20~s et sur 60~s, distance et vitesse depuis la transaction précédente, commerçant surveillé, heure et montant. Les données sont découpées dans le temps (70/30). \MllibResultat
 \end{itemize}
 
-\capture{../docs/captures/tableau_de_bord_alertes.jpg}{0.8}{Tableau de bord : les dernières alertes, filtrables par règle. On y voit une alerte « montant anormal » de 14\,762,71~MAD.}
-
-\graphique{figures/spark_flink.pdf}{0.9}{Règle rafale : latence de Spark et de Flink, mesurées simultanément pendant 180~s. Flink émet plus d'alertes, car il n'a pas de déduplication par épisode.}
+\graphique{figures/spark_flink.pdf}{0.9}{Règle rafale : latence de Spark et de Flink, mesurées simultanément pendant 180~s le 11~décembre. Flink émet plus d'alertes, car il n'a pas de déduplication par épisode.}
 
 \noindent\begin{minipage}{\linewidth}
 \begin{lstlisting}[language=SQL,basicstyle=\ttfamily\scriptsize,caption={Extrait de \code{flink/rafale.sql}}]
@@ -574,7 +650,7 @@ WHERE nb_1min > 5;
   \item Cassandra : 768~Mo ;
   \item driver Spark : 1~Go, en \code{local[4]} avec 4 partitions de shuffle.
 \end{itemize}
-Les services sont regroupés en profils. \MemoireResultat
+Les services sont regroupés en profils. \MemoireResultat{} Après 70~minutes, le total atteint environ 5,6~Go, sous la limite de chaque conteneur.
 
 \graphique{figures/memoire.pdf}{0.9}{Mémoire utilisée par chaque conteneur pendant le streaming, comparée à sa limite (\code{docker stats}, \code{docs/resultats/memoire.txt})}
 
@@ -593,12 +669,7 @@ La correction de fond reste de resynchroniser l'horloge de l'hôte.
   \item \textbf{Perte par rétention.} La configuration du cours fixe la rétention Kafka à 72~h (\code{KAFKA\_LOG\_RETENTION\_HOURS}). Le générateur avait continué à produire après l'arrêt de Spark, et ces messages ont été supprimés avant d'être lus. Les partitions Bronze du 12 au 15~décembre sont donc absentes. La leçon : la durée pendant laquelle un consommateur peut rester arrêté doit être inférieure à la rétention, et le retard des consommateurs (lag) doit être surveillé.
   \item \textbf{Arrêt en boucle.} Les offsets du checkpoint n'existaient plus dans Kafka. Avec l'option par défaut \code{failOnDataLoss=true}, Spark refusait de continuer. Nous l'avons rendue configurable (variable \code{FAIL\_ON\_DATA\_LOSS}, par défaut \code{false}) : les messages sont perdus de toute façon, et bloquer le pipeline ne les ramène pas. Spark journalise un avertissement et reprend au plus ancien offset disponible.
 \end{itemize}
-Nous avons aussi ajouté \code{restart: on-failure} aux conteneurs de streaming : Docker relance le job, qui reprend depuis son checkpoint sans perte ni doublon. Après la reprise, le système retrouve ses performances (figure~\ref{fig:reprise}) ; une mesure de 120~s donne p50 2,79~s, p95 4,56~s et 98,7\,\% des alertes en moins de 5~s.
-
-\begin{figure}[H]\centering
-\fbox{\includegraphics[width=0.62\linewidth]{../docs/captures/tableau_de_bord_apres_reprise.jpg}}
-\caption{Tableau de bord le 16~décembre, après la reprise : 25,6~tx/s, latence p50 2,70~s, p95 3,92~s, 100\,\% des alertes en moins de 5~s}\label{fig:reprise}
-\end{figure}
+Nous avons aussi ajouté \code{restart: unless-stopped} à tous les services permanents : Docker relance le job, qui reprend depuis son checkpoint sans perte ni doublon. Après la reprise, le système retrouve ses performances ; une mesure de 120~s donne p50 2,79~s, p95 4,56~s et 98,7\,\% des alertes en moins de 5~s.
 
 % --------------------------------------------------------------------------
 \section{Limites et perspectives}\label{sec:limites}
@@ -620,7 +691,7 @@ Pour une latence inférieure à la seconde, nous passerions à Flink ou au Real-
 % --------------------------------------------------------------------------
 \section{Conclusion}
 
-Le pipeline complet fonctionne de bout en bout et s'installe avec une seule commande. Il couvre l'ingestion fiable, la détection en temps réel de quatre types de fraude, le stockage sans doublon et le batch idempotent avec un contrôle qualité bloquant. Le p95 de latence est de \LatPquatrevingtquinze~ms, pour un objectif de 5~s. Le principal enseignement de l'évaluation est que le seuil de la règle rafale doit dépendre du trafic normal d'une carte. Ce seuil gagnerait à être calculé par carte, comme la moyenne pour la règle de montant.
+Le pipeline complet fonctionne de bout en bout et s'installe avec une seule commande. Il couvre l'ingestion fiable, la détection en temps réel de quatre types de fraude, le stockage sans doublon et le batch idempotent avec un contrôle qualité bloquant. Le p95 de latence est de \LatPquatrevingtquinze~ms, pour un objectif de 5~s. Le principal enseignement de l'évaluation est que le seuil de la règle rafale doit dépendre du trafic normal d'une carte : avec un seuil par carte appris dans Gold, la précision de cette règle passe de \FixePrecision{} à \AdaptPrecision, et à \AdaptFiltreePrecision{} si l'on ne garde que les scores d'au moins \ScoreConseille.
 
 % --------------------------------------------------------------------------
 \appendix
@@ -629,22 +700,25 @@ Le pipeline complet fonctionne de bout en bout et s'installe avec une seule comm
 Conformément à l'énoncé, nous déclarons avoir utilisé l'aide de Claude, l'assistant IA d'Anthropic, pendant ce projet : pour adapter le matériel du cours, écrire et déboguer une partie du code, et relire la documentation. Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'expliquer chacun de nos choix. Tous les résultats chiffrés proviennent d'exécutions réelles, enregistrées dans \code{docs/resultats/}.
 
 \section{Tests unitaires}
-Les 23 tests \code{pytest} s'exécutent dans le conteneur Spark (\code{.\textbackslash run.ps1 tests}). Ils couvrent la distance haversine, la pseudonymisation, le générateur, les règles à état (rafale à cheval sur une minute, désordre, rejeu, épisodes, voyage), la construction des alertes et l'idempotence du \code{MERGE} Iceberg.
+Les \NbTests{} tests \code{pytest} s'exécutent dans le conteneur Spark (\code{.\textbackslash run.ps1 tests}). Ils couvrent la distance haversine, la pseudonymisation, le générateur, les règles à état (rafale à cheval sur une minute, désordre, rejeu, épisodes, voyage), la rafale adaptative, les scores, la construction des alertes et l'idempotence du \code{MERGE} Iceberg.
 \begin{lstlisting}[style=terminal,caption={Sortie de \code{pytest} pendant la vérification finale}]
-.......................                                                  [100%]
-23 passed in 37.04s
+................................                                         [100%]
+32 passed in 29.31s
 \end{lstlisting}
 
+\noindent\begin{minipage}{\linewidth}
 \section{Commandes principales}
 \begin{lstlisting}
 .\run.ps1 up            # installation et démarrage complets
+.\run.ps1 demo          # démarre la pile, ouvre le tableau de bord, affiche les étapes
 .\run.ps1 alertes       # consommateur console du topic alertes
 .\run.ps1 cassandra C0042
 .\run.ps1 latence 180
 .\run.ps1 redemarrage   # arrêt brutal et vérification des doublons
-.\run.ps1 test-dag 2026-12-10
+.\run.ps1 test-dag 2026-12-20
 .\run.ps1 evaluer
 .\run.ps1 nettoyer      # tout supprimer, volumes compris
 \end{lstlisting}
+\end{minipage}
 
 \end{document}

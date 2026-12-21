@@ -11,7 +11,7 @@ import re
 
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RES = os.path.join(RACINE, "docs", "resultats")
-NOMS_REGLES = {"montant_anormal": "Montant anormal", "rafale": "Rafale",
+NOMS_REGLES = {"montant_anormal": "Montant anormal", "rafale": "Rafale (énoncé)", "rafale_adaptative": "Rafale adaptative",
                "voyage_impossible": "Voyage impossible", "commercant_risque": "Commerçant à risque"}
 
 
@@ -47,6 +47,26 @@ def valeurs():
         out.append(macro(nom, nb(k[cle]) if cle in k else "--"))
     out.append(macro("LatSousCinq", pct(k.get("part_sous_5s"))))
     out.append(macro("LatEchantillon", nb(k.get("n", 0))))
+
+    e = lire_json("evaluation.json") or {}
+    if "courbe_score" in e:
+        fixe, adap = e["regles"]["rafale"], e["regles"]["rafale_adaptative"]
+        t, v, s = e["toutes_regles"], e["toutes_regles_adaptative"], e["seuil_score_conseille"]
+        ff, fa = (next(p for p in e["courbe_score"][r] if p["seuil"] == s) for r in ("rafale", "rafale_adaptative"))
+        out += [macro("EvalTx", nb(e["transactions"])), macro("ScoreConseille", str(s).replace(".", "{,}")),
+                macro("FixePrecision", pct(fixe["precision_stricte"])), macro("FixeRappel", pct(fixe["rappel_episodes"])),
+                macro("FixeFP", nb(fixe["fp"])), macro("AdaptFP", nb(adap["fp"])),
+                macro("AdaptPrecision", pct(adap["precision_stricte"])), macro("AdaptRappel", pct(adap["rappel_episodes"])),
+                macro("FixeFiltreePrecision", pct(ff["precision"])), macro("FixeFiltreeRappel", pct(ff["rappel_episodes"])),
+                macro("AdaptFiltreePrecision", pct(fa["precision"])), macro("AdaptFiltreeRappel", pct(fa["rappel_episodes"])),
+                macro("EnoncePrecision", pct(t["precision"])), macro("EnonceRappel", pct(t["rappel"])),
+                macro("VariantePrecision", pct(v["precision"])), macro("VarianteRappel", pct(v["rappel"]))]
+
+    inj = (lire_json("injection_dashboard.json") or {}).get("latence_s", {})
+    out.append(macro("InjectionLatences", ", ".join(f"{k.lower()} {x:.2f}".replace(".", "{,}") + "~s" for k, x in inj.items()) or "--"))
+    tests = os.path.join(RES, "tests_pytest.txt")
+    m = re.search(r"(\d+) passed", open(tests, encoding="utf-8").read()) if os.path.exists(tests) else None
+    out.append(macro("NbTests", m[1] if m else "--"))
 
     r = lire_json("redemarrage.json") or {}
     attendu = r.get("bronze_tx_distincts", 0) + r.get("tx_kafka_absents_de_bronze", 0)
@@ -117,7 +137,7 @@ def evaluation():
     if not e:
         return "Évaluation non exécutée.\n"
     lignes = ["% Fichier généré par rapport/generer_valeurs.py, ne pas modifier.\n",
-              "\\begin{table}[h]\\centering\\small\n\\begin{tabular}{lrrrrrrr}\n\\toprule\n",
+              "\\begin{table}[h]\\centering\\small\\setlength{\\tabcolsep}{4pt}\n\\begin{tabular}{lrrrrrrr}\n\\toprule\n",
               "Règle & VP & FP & FN & Préc. stricte & Préc. large & Rappel tx & Rappel épisodes \\\\\n\\midrule\n"]
     for regle, nom in NOMS_REGLES.items():
         r = e["regles"].get(regle)
@@ -127,8 +147,12 @@ def evaluation():
                       f"{pct(r['precision_large'])} & {pct(r['rappel_transactions'])} & "
                       f"{pct(r['rappel_episodes'])} ({r['episodes_detectes']}/{r['episodes_injectes']}) \\\\\n")
     t = e["toutes_regles"]
-    lignes.append(f"\\midrule\nToutes règles & {nb(t['vp'])} & {nb(t['fp'])} & {nb(t['fn'])} & "
+    v = e.get("toutes_regles_adaptative")
+    lignes.append(f"\\midrule\nQuatre règles de l'énoncé & {nb(t['vp'])} & {nb(t['fp'])} & {nb(t['fn'])} & "
                   f"\\multicolumn{{2}}{{c}}{{{pct(t['precision'])}}} & {pct(t['rappel'])} & -- \\\\\n")
+    if v:
+        lignes.append(f"Avec la rafale adaptative & {nb(v['vp'])} & {nb(v['fp'])} & {nb(v['fn'])} & "
+                      f"\\multicolumn{{2}}{{c}}{{{pct(v['precision'])}}} & {pct(v['rappel'])} & -- \\\\\n")
     lignes.append("\\bottomrule\n\\end{tabular}\n"
                   f"\\caption{{Précision et rappel par règle ({nb(e['transactions'])} transactions, "
                   f"{nb(e['fraudes_injectees_tx'])} frauduleuses)}}\n\\end{{table}}\n\n")
@@ -140,6 +164,20 @@ def evaluation():
                       f"{pct(s['rappel_episodes'])} \\\\\n")
     lignes.append("\\bottomrule\n\\end{tabular}\n\\caption{Sensibilité de la règle rafale au seuil "
                   "(recalcul en batch sur Silver)}\n\\end{table}\n")
+    c = e.get("courbe_score")
+    if c:
+        lignes.append("\n\\begin{table}[h]\\centering\\small\n\\begin{tabular}{r@{\\hspace{2em}}rrr@{\\hspace{2em}}rrr}\n\\toprule\n"
+                      " & \\multicolumn{3}{c}{Règle de l'énoncé} & \\multicolumn{3}{c}{Variante adaptative} \\\\\n"
+                      "Score minimal & Alertes & Précision & Rappel & Alertes & Précision & Rappel \\\\\n\\midrule\n")
+        for a, b in zip(c["rafale"], c["rafale_adaptative"]):
+            if a["seuil"] not in (0.5, 0.6, 0.7, 0.8, 0.85, 0.9):
+                continue
+            cellules = [str(a["seuil"]).replace(".", "{,}")]
+            for x in (a, b):
+                cellules += [nb(x["alertes"]), pct(x["precision"]), pct(x["rappel_episodes"])]
+            lignes.append(" & ".join(cellules) + " \\\\\n")
+        lignes.append("\\bottomrule\n\\end{tabular}\n\\caption{Alertes de rafale gardées selon leur score "
+                      "(rappel par épisode)}\\label{tab:score}\n\\end{table}\n")
     return "".join(lignes)
 
 

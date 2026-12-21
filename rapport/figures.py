@@ -19,7 +19,7 @@ SORTIE = os.path.join(RACINE, "rapport", "figures")
 # Palette de référence (ordre catégoriel fixe) et encres de texte
 BLEU, ORANGE, VERT_EAU = "#257de0", "#f47230", "#00b894"
 TEXTE, TEXTE_2, GRILLE = "#191919", "#666666", "#e6e6e6"
-NOMS = {"montant_anormal": "Montant\nanormal", "rafale": "Rafale",
+NOMS = {"montant_anormal": "Montant\nanormal", "rafale": "Rafale\n(énoncé)", "rafale_adaptative": "Rafale\nadaptative",
         "voyage_impossible": "Voyage\nimpossible", "commercant_risque": "Commerçant\nà risque"}
 
 plt.rcParams.update({
@@ -104,6 +104,22 @@ def sensibilite_rafale():
     enregistrer(fig, "sensibilite_rafale.pdf")
 
 
+def courbe_score():
+    c = lire("evaluation.json")["courbe_score"]
+    fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.6), sharey=True)
+    for ax, cle, titre in ((axes[0], "precision", "Précision"), (axes[1], "rappel_episodes", "Rappel (épisodes)")):
+        for regle, nom, couleur in (("rafale", "Règle de l'énoncé", BLEU), ("rafale_adaptative", "Variante adaptative", ORANGE)):
+            pts = [p for p in c[regle] if p[cle] is not None]
+            ax.plot([p["seuil"] for p in pts], [100 * p[cle] for p in pts], color=couleur, lw=2, marker="o", ms=4, label=nom)
+        ax.set_title(titre, fontsize=9, loc="left", color=TEXTE)
+        ax.set_xlabel("Score minimal des alertes gardées")
+        ax.xaxis.set_major_formatter(lambda v, _: fr(v))
+        ax.set_ylim(-3, 105)
+    axes[0].set_ylabel("%")
+    axes[0].legend(loc="upper left", fontsize=8)
+    enregistrer(fig, "courbe_score.pdf")
+
+
 def latence_par_regle():
     d = lire("latence_spark.json")
     g = d["latence_kafka_a_kafka"]
@@ -185,7 +201,7 @@ def mllib():
     ax.set_xlabel("Rappel (%)")
     ax.set_ylabel("Précision (%)")
     ax.set_xlim(25, 100)
-    ax.set_ylim(0, 80)
+    ax.set_ylim(0, 105)
     ax.legend(loc="upper right")
     enregistrer(fig, "mllib.pdf")
 
@@ -193,6 +209,7 @@ def mllib():
 if __name__ == "__main__":
     precision_rappel()
     sensibilite_rafale()
+    courbe_score()
     latence_par_regle()
     spark_flink()
     memoire()
