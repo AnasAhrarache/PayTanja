@@ -1,5 +1,6 @@
 ﻿# PayTanja — script unique pour Windows PowerShell. Équivalent bash : run.sh
 #   .\run.ps1 up          installe et démarre tout (une commande)
+#   .\run.ps1 demo        démarre ce qui manque, ouvre le tableau de bord, affiche les étapes
 #   .\run.ps1 help        liste des commandes
 # Fonctionne dans un dossier dont le chemin contient des espaces (ex. "Master SITBD").
 param([Parameter(Position = 0)][string]$Commande = "help",
@@ -40,6 +41,37 @@ switch ($Commande) {
         Invoke-Dc --profile streaming --profile generateur --profile dashboard up -d
         Write-Host "PayTanja démarré. Tableau de bord : http://localhost:8501 — Spark UI : http://localhost:4040"
     }
+    "demo" {
+        docker info --format "{{.ServerVersion}}" 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Docker ne répond pas : démarrer Docker Desktop, puis relancer .\run.ps1 demo" }
+        if (-not (docker volume ls -q -f "name=^paytanja_lakehouse$")) { & $PSCommandPath up }   # première fois
+        else {
+            Initialize-Env
+            Invoke-Dc --profile kafka --profile cassandra up -d
+            Invoke-Dc --profile streaming --profile generateur --profile dashboard up -d
+        }
+        Invoke-Dc --profile batch up -d airflow
+        Write-Host "Attente du tableau de bord..."
+        $pret = $false
+        for ($i = 0; $i -lt 60 -and -not $pret; $i++) {
+            try { $pret = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://localhost:8501/_stcore/health).StatusCode -eq 200 }
+            catch { Start-Sleep -Seconds 2 }
+        }
+        if (-not $pret) { throw "Le tableau de bord ne répond pas : docker logs dashboard" }
+        Start-Process http://localhost:8501
+        Write-Host @"
+
+PayTanja est prêt. Tableau de bord : http://localhost:8501 — Airflow : http://localhost:8080
+Laisser tourner 2 à 3 minutes avant de commencer (les courbes se remplissent).
+
+  1. Page Temps réel : injecter une rafale, un voyage impossible, un montant anormal (alerte en 2 à 5 s)
+  2. Cliquer sur la carte de l'alerte : page Enquête (20 dernières transactions, Cassandra)
+  3. Panne : .\run.ps1 redemarrage   -> 0 doublon, 0 perte (environ 4 min, parler pendant ce temps)
+  4. Batch : .\run.ps1 dag           -> page Indicateurs : DAG, contrôle qualité, Gold (environ 2 min)
+  5. Page Qualité de détection : précision, rappel, seuils ; puis page Système : ISR, retard
+Script détaillé : docs/DEMO.md
+"@
+    }
     "bootstrap" { $j = if ($Arg1) { $Arg1 } else { "3" }; Invoke-Dc run --rm -T outils spark-submit batch/bootstrap_historique.py --jours $j --tx-par-seconde 0.5 }
     "fraudes" {
         $t = if ($Arg1) { $Arg1 } else { "tous" }
@@ -52,7 +84,8 @@ switch ($Commande) {
     "batch" { Invoke-Dc --profile batch up -d airflow; Write-Host "Airflow : http://localhost:8080" }
     "dag" { $d = if ($Arg1) { $Arg1 } else { Get-Aujourdhui }; docker exec airflow airflow dags test paytanja_quotidien $d }
     "test-dag" { $d = if ($Arg1) { $Arg1 } else { Get-Hier }; bash scripts/test_dag.sh $d }
-    "evaluer" { if ($Arg1) { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py --depuis $Arg1 } else { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py } }
+    # evaluer [jour] [instant UTC de début, ex. "2026-12-21 16:00:00"]
+    "evaluer" { if ($Arg2) { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py --depuis $Arg1 --a-partir-de $Arg2 } elseif ($Arg1) { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py --depuis $Arg1 } else { Invoke-Dc run --rm -T outils spark-submit evaluation/precision_rappel.py } }
     "mllib" { Invoke-Dc run --rm -T outils spark-submit evaluation/mllib_score.py }
     "redemarrage" { bash scripts/test_redemarrage.sh }
     "doublons" { Invoke-Dc run --rm -T outils python scripts/verifier_doublons.py }
@@ -69,7 +102,7 @@ switch ($Commande) {
     "nettoyer" { Invoke-Dc --profile "*" down -v; Write-Host "Volumes (lakehouse, checkpoints, airflow) supprimés." }
     default {
         Write-Host @"
-Commandes : up | bootstrap [jours] | fraudes [type] [carte] | alertes | cassandra [carte] |
+Commandes : up | demo | bootstrap [jours] | fraudes [type] [carte] | alertes | cassandra [carte] |
             latence [s] | batch | dag [date] | test-dag [date] | evaluer [depuis] | mllib |
             redemarrage | doublons | tests | flink | stats | stop-streaming | start-streaming |
             rapport | down | nettoyer
