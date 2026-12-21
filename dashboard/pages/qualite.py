@@ -32,7 +32,7 @@ if ev:
         style.tracer(f, "pr")
     with style.panneau("qua8", d):
         choix = st.selectbox("Matrice de confusion", ["toutes_regles"] + regles,
-                             format_func=lambda r: "Toutes les règles" if r == "toutes_regles" else style.nom_regle(r))
+                             format_func=lambda r: "Les quatre règles de l'énoncé" if r == "toutes_regles" else style.nom_regle(r))
         m = ev["toutes_regles"] if choix == "toutes_regles" else ev["regles"][choix]
         z = [[m["vp"], m["fn"]], [m["fp"], m["vn"]]]
         # Couleur = part de la ligne : sinon les vrais négatifs, très nombreux, écrasent tout
@@ -48,8 +48,8 @@ if ev:
     st.markdown("**Lire ces chiffres.** La *précision* répond à : quand le système alerte, a-t-il raison ? Une précision basse "
                 "fait perdre du temps aux enquêteurs et bloque des clients honnêtes. Le *rappel* répond à : parmi les vraies "
                 "fraudes, combien sont signalées ? Un rappel bas laisse passer l'argent volé. Baisser un seuil améliore "
-                "le rappel et dégrade la précision. Les 100 % de « montant anormal » et « voyage impossible » viennent de "
-                "fraudes simulées très faciles à séparer : ils ne prédisent pas la performance sur de vrais clients.")
+                "le rappel et dégrade la précision. Les bons résultats de « montant anormal » et « voyage impossible » "
+                "viennent de fraudes simulées faciles à séparer : ils ne prédisent pas la performance sur de vrais clients.")
 
     g, d = st.columns(2)
     courbe = ev.get("courbe_score")

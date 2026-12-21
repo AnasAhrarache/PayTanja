@@ -47,9 +47,10 @@ def compter(s, alerte, positif) -> dict:
 
 def courbe_score(spark, s) -> dict:
     """Précision et rappel (par épisode) de chaque règle quand on ne garde que les alertes dont
-    le score atteint un seuil."""
+    le score atteint un seuil. Seules les alertes déjà reportées dans Silver comptent : mêmes
+    alertes que dans les matrices de confusion."""
     alertes = (spark.table(BRONZE_ALERTES).select("tx_id", "regle", "score")
-               .join(s.select("tx_id", "type_fraude", "scenario_id"), "tx_id").cache())
+               .join(s.select("tx_id", "type_fraude", "scenario_id", *[f"alerte_{r}" for r in REGLES]), "tx_id").cache())
     injectes = {r["type_fraude"]: r["n"] for r in s.where("type_fraude IS NOT NULL").groupBy("type_fraude")
                 .agg(F.countDistinct("scenario_id").alias("n")).collect()}
     courbe = {}
@@ -61,7 +62,7 @@ def courbe_score(spark, s) -> dict:
             colonnes += [F.sum(garde.cast("long")).alias(f"n{i}"),
                          F.sum((garde & F.coalesce(vrai, F.lit(False))).cast("long")).alias(f"v{i}"),
                          F.countDistinct(F.when(garde & vrai, F.col("scenario_id"))).alias(f"e{i}")]
-        x = alertes.where(F.col("regle") == r).agg(*colonnes).collect()[0]
+        x = alertes.where((F.col("regle") == r) & F.col(f"alerte_{r}")).agg(*colonnes).collect()[0]
         n_ep = injectes.get(SCENARIO[r], 0)
         courbe[r] = [{"seuil": q, "alertes": int(x[f"n{i}"] or 0),
                       "precision": round(x[f"v{i}"] / x[f"n{i}"], 4) if x[f"n{i}"] else None,
