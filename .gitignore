@@ -28,6 +28,7 @@ rapport/*.fdb_latexmk
 rapport/*.synctex.gz
 
 # IDE / OS
+.claude/
 .vscode/
 .idea/
 Thumbs.db

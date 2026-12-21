@@ -626,14 +626,7 @@ Le pipeline complet fonctionne de bout en bout et s'installe avec une seule comm
 \appendix
 \section{Déclaration d'usage d'assistants IA}
 
-Nous avons utilisé \emph{Claude Code}, l'assistant de programmation d'Anthropic, pendant ce projet. Il nous a servi à :
-\begin{itemize}
-  \item récupérer et adapter le matériel du cours ;
-  \item générer une première version du code, des scripts, des tests et de la documentation ;
-  \item diagnostiquer les problèmes rencontrés, notamment l'horloge de la VM et la latence des micro-batchs ;
-  \item exécuter les mesures.
-\end{itemize}
-Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'en expliquer chaque choix. Tous les résultats chiffrés de ce rapport proviennent d'exécutions réelles, dont les sorties sont dans \code{docs/resultats/}.
+Conformément à l'énoncé, nous déclarons avoir utilisé l'aide de Claude, l'assistant IA d'Anthropic, pendant ce projet : pour adapter le matériel du cours, écrire et déboguer une partie du code, et relire la documentation. Nous avons relu, exécuté et vérifié chaque composant, et nous sommes en mesure d'expliquer chacun de nos choix. Tous les résultats chiffrés proviennent d'exécutions réelles, enregistrées dans \code{docs/resultats/}.
 
 \section{Tests unitaires}
 Les 23 tests \code{pytest} s'exécutent dans le conteneur Spark (\code{.\textbackslash run.ps1 tests}). Ils couvrent la distance haversine, la pseudonymisation, le générateur, les règles à état (rafale à cheval sur une minute, désordre, rejeu, épisodes, voyage), la construction des alertes et l'idempotence du \code{MERGE} Iceberg.
