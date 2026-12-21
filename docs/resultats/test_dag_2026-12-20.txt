@@ -1,0 +1,36 @@
+### Exécution 1 du DAG pour 2026-12-20
+Contrôle qualité OK le 2026-12-20 [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Gold 2026-12-20 : 6 lignes KPI, 500 cartes avec une moyenne [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Silver 2026-12-20 : 43200 transactions
+  tâche bronze_vers_silver -> success
+  tâche controle_qualite -> success
+  tâche silver_vers_gold -> success
+EMPREINTE {"jour": "2026-12-20", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "3d8fab78b97feb0f", "gold_moyenne_lignes": 500, "gold_moyenne": "f3aaf9558f5dfc83", "snapshot_kpi": 316264479413569366, "snapshot_moyenne": 7068151342683161951}
+### Exécution 2 (même jour)
+Contrôle qualité OK le 2026-12-20 [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Gold 2026-12-20 : 6 lignes KPI, 500 cartes avec une moyenne [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Silver 2026-12-20 : 43200 transactions
+  tâche bronze_vers_silver -> success
+  tâche controle_qualite -> success
+  tâche silver_vers_gold -> success
+EMPREINTE {"jour": "2026-12-20", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "3d8fab78b97feb0f", "gold_moyenne_lignes": 500, "gold_moyenne": "f3aaf9558f5dfc83", "snapshot_kpi": 7204190493005287754, "snapshot_moyenne": 4133775844684541873}
+IDEMPOTENCE : OK (contenu identique)
+### Injection de lignes invalides en Bronze puis exécution 3
+2 transactions invalides insérées en Bronze pour le 2026-12-20.
+CONTRÔLE QUALITÉ ÉCHOUÉ : 1 montants négatifs ou nuls; 1 villes hors référentiel [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Silver 2026-12-20 : 43202 transactions
+  tâche bronze_vers_silver -> success
+  tâche controle_qualite -> failed
+  tâche silver_vers_gold -> upstream_failed
+EMPREINTE {"jour": "2026-12-20", "silver_lignes": 43202, "silver": "c64c68e11f064303", "gold_kpi_lignes": 6, "gold_kpi": "3d8fab78b97feb0f", "gold_moyenne_lignes": 500, "gold_moyenne": "f3aaf9558f5dfc83", "snapshot_kpi": 7204190493005287754, "snapshot_moyenne": 4133775844684541873}
+CONTRÔLE BLOQUANT : OK (Gold inchangé, même snapshot)
+### Retrait des lignes invalides et exécution 4 (retour à l'état sain)
+Lignes invalides retirées de Bronze.
+Contrôle qualité OK le 2026-12-20 [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Gold 2026-12-20 : 6 lignes KPI, 500 cartes avec une moyenne [airflow.task.hooks.airflow.providers.standard.hooks.subprocess.SubprocessHook] loc=subprocess.py:99
+Silver 2026-12-20 : 43200 transactions
+  tâche bronze_vers_silver -> success
+  tâche controle_qualite -> success
+  tâche silver_vers_gold -> success
+EMPREINTE {"jour": "2026-12-20", "silver_lignes": 43200, "silver": "624b888fe3e0d4fa", "gold_kpi_lignes": 6, "gold_kpi": "3d8fab78b97feb0f", "gold_moyenne_lignes": 500, "gold_moyenne": "f3aaf9558f5dfc83", "snapshot_kpi": 8536220152539399301, "snapshot_moyenne": 3115542689556783206}
+RETOUR À L'ÉTAT SAIN : OK
