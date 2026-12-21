@@ -1,123 +1,61 @@
-"""Tableau de bord temps réel des alertes PayTanja (Streamlit, bonus).
+"""Console de surveillance PayTanja (Streamlit) : point d'entrée, en-tête et navigation.
 
-Un consommateur Kafka tourne dans un thread de fond (un par session de serveur, via
-st.cache_resource) et alimente une mémoire tampon. La page se rafraîchit toutes les 2 s
-(st.fragment) : alertes par règle, débit, latence (Kafka -> Kafka : horodatage de l'alerte
-- horodatage de la transaction, comme evaluation/latence.py), dernières alertes.
+Les pages sont dans dashboard/pages/. L'en-tête (état des services) est commun à toutes.
+  cd dashboard && streamlit run app.py
 """
-import json
 import os
 import sys
-import threading
-import time
-import uuid
-from collections import Counter, deque
-from datetime import datetime, timezone
 
-import pandas as pd
 import streamlit as st
-from confluent_kafka import Consumer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092,localhost:9094,localhost:9095")
-NOMS = {"montant_anormal": "Montant anormal", "rafale": "Rafale",
-        "voyage_impossible": "Voyage impossible", "commercant_risque": "Commerçant à risque"}
+from dashboard import style  # noqa: E402
+from dashboard.flux import flux  # noqa: E402
+from dashboard.sources import veille  # noqa: E402
+
+SEUIL_STREAMING_S = 45      # sans micro-batch validé depuis plus longtemps, le job est dit arrêté
+
+st.set_page_config(page_title="PayTanja — détection de fraude", page_icon=":material/shield:",
+                   layout="wide", initial_sidebar_state="expanded")
+style.bloc(style.CSS)
+
+page = st.navigation([
+    st.Page("pages/temps_reel.py", title="Temps réel", icon=":material/monitoring:", default=True),
+    st.Page("pages/enquete.py", title="Enquête carte", icon=":material/credit_card:", url_path="enquete"),
+    st.Page("pages/indicateurs.py", title="Indicateurs", icon=":material/bar_chart:", url_path="indicateurs"),
+    st.Page("pages/qualite.py", title="Qualité de détection", icon=":material/target:", url_path="qualite"),
+    st.Page("pages/systeme.py", title="Système", icon=":material/dns:", url_path="systeme"),
+])
 
 
-class Etat:
-    def __init__(self):
-        self.verrou = threading.Lock()
-        self.alertes = deque(maxlen=500)
-        self.par_regle = Counter()
-        self.latences = deque(maxlen=2000)            # (instant_ms, regle, latence_ms)
-        self.tx_kafka: dict[str, int] = {}
-        self.tx_ordre = deque()
-        self.nb_tx = 0
-        self.debut = time.monotonic()
+@st.fragment(run_every=3)
+def entete():
+    f, v = flux(), veille()
+    _, alertes = f.copie()
+    maintenant = style.datetime.now().timestamp()
+    age_alerte = maintenant - alertes[-1]["t"] / 1000 if alertes else None
+    # Actif si un micro-batch vient d'être validé (checkpoint) ou si une alerte vient d'arriver
+    ages = [a for a in (v.streaming_age, age_alerte) if a is not None]
+    actif = bool(ages) and min(ages) < SEUIL_STREAMING_S
+    connu = {True: "connecté", False: "indisponible", None: "vérification…"}
+    pastilles = [
+        style.pastille(f.kafka_ok, "Kafka", connu[f.kafka_ok]),
+        style.pastille(actif, "Détection", "active" if actif else "arrêtée"),
+        style.pastille(v.cassandra, "Cassandra", connu[v.cassandra]),
+        style.pastille(None if age_alerte is None or age_alerte > 60 else True, "Dernière alerte",
+                       "aucune" if age_alerte is None else f"il y a {style.duree(age_alerte)}"),
+        f'<span class="pt-pastille">{style.heure_locale()} <em>Casablanca</em></span>',
+    ]
+    style.bloc('<div class="pt-tete"><div class="pt-marque">PayTanja <span>— Centre de détection de fraude</span>'
+               f'</div><div class="pt-pastilles">{"".join(pastilles)}</div></div>')
+    if f.kafka_ok is False:
+        st.error("**Kafka est injoignable.** Les données temps réel sont figées ; nouvelle tentative toutes les 5 s. "
+                 "Relancer avec `docker compose --profile kafka up -d`.")
+    elif not actif:
+        st.warning("**Le job de détection ne valide plus de micro-batch.** Aucune nouvelle alerte n'arrivera tant "
+                   "qu'il est arrêté. Relancer avec `.\\run.ps1 start-streaming`.")
 
 
-def consommer(etat: Etat):
-    c = Consumer({"bootstrap.servers": BOOTSTRAP, "group.id": f"dashboard-{uuid.uuid4()}",
-                  "auto.offset.reset": "latest", "enable.auto.commit": False})
-    c.subscribe(["transactions", "alertes"])
-    while True:
-        msg = c.poll(0.5)
-        if msg is None or msg.error():
-            continue
-        t_kafka = msg.timestamp()[1]
-        v = json.loads(msg.value())
-        with etat.verrou:
-            if msg.topic() == "transactions":
-                etat.nb_tx += 1
-                etat.tx_kafka[v["tx_id"]] = t_kafka
-                etat.tx_ordre.append(v["tx_id"])
-                if len(etat.tx_ordre) > 20000:
-                    etat.tx_kafka.pop(etat.tx_ordre.popleft(), None)
-                continue
-            etat.par_regle[v["regle"]] += 1
-            lat = t_kafka - etat.tx_kafka[v["tx_id"]] if v["tx_id"] in etat.tx_kafka else None
-            v["latence_ms"] = lat
-            etat.alertes.appendleft(v)
-            if lat is not None:
-                etat.latences.append((t_kafka, v["regle"], lat))
-
-
-@st.cache_resource
-def demarrer() -> Etat:
-    etat = Etat()
-    threading.Thread(target=consommer, args=(etat,), daemon=True).start()
-    return etat
-
-
-st.set_page_config(page_title="PayTanja — alertes temps réel", layout="wide")
-st.title("PayTanja — alertes de fraude en temps réel")
-st.caption("Source : topics Kafka `transactions` et `alertes` (depuis l'ouverture du tableau de bord). "
-           "Latence = horodatage Kafka de l'alerte − horodatage Kafka de la transaction.")
-etat = demarrer()
-
-
-@st.fragment(run_every=2)
-def vue():
-    with etat.verrou:
-        alertes = list(etat.alertes)
-        par_regle = dict(etat.par_regle)
-        lat = list(etat.latences)
-        nb_tx = etat.nb_tx
-    duree = max(1.0, time.monotonic() - etat.debut)
-    lat_v = sorted(x[2] for x in lat)
-    p = lambda q: f"{lat_v[int(q * (len(lat_v) - 1))] / 1000:.2f} s" if lat_v else "—"  # noqa: E731
-
-    c = st.columns(5)
-    c[0].metric("Transactions reçues", f"{nb_tx}", f"{nb_tx / duree:.1f} tx/s")
-    c[1].metric("Alertes", f"{sum(par_regle.values())}")
-    c[2].metric("Latence p50", p(0.5))
-    c[3].metric("Latence p95", p(0.95))
-    c[4].metric("Alertes < 5 s", f"{100 * sum(1 for x in lat_v if x < 5000) / len(lat_v):.1f} %" if lat_v else "—")
-
-    g, d = st.columns(2)
-    with g:
-        st.subheader("Alertes par règle")
-        df = pd.DataFrame([{"règle": NOMS.get(r, r), "alertes": n} for r, n in par_regle.items()])
-        if not df.empty:
-            st.bar_chart(df.set_index("règle"), horizontal=True)
-    with d:
-        st.subheader("Latence de détection (s)")
-        if lat:
-            dl = pd.DataFrame(lat[-300:], columns=["t", "règle", "latence"])
-            dl["t"] = pd.to_datetime(dl["t"], unit="ms")
-            dl["latence"] = dl["latence"] / 1000
-            st.scatter_chart(dl, x="t", y="latence", color="règle")
-
-    st.subheader("Dernières alertes")
-    regles = st.multiselect("Filtrer", list(NOMS), default=list(NOMS), format_func=NOMS.get, key="filtre")
-    lignes = [{"ts (event time)": a["ts"], "règle": NOMS.get(a["regle"], a["regle"]), "score": a["score"],
-               "carte": a["carte_id"], "montant": a.get("montant"), "ville": a.get("ville"),
-               "commerçant": a.get("commercant_id"), "détails": a.get("details"),
-               "latence (ms)": a.get("latence_ms"), "tx_id": a["tx_id"]}
-              for a in alertes if a["regle"] in regles][:50]
-    st.dataframe(pd.DataFrame(lignes), use_container_width=True, hide_index=True)
-    st.caption(f"Mis à jour {datetime.now(timezone.utc):%H:%M:%S} UTC")
-
-
-vue()
+entete()
+page.run()

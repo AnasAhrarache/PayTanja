@@ -71,6 +71,7 @@ services:
     image: apache/kafka:4.4.0
     profiles: ["kafka"]
     container_name: kafka-1
+    restart: unless-stopped
     ports: ["9092:9092"]
     mem_limit: 768m
     healthcheck: *kafka-health
@@ -84,6 +85,7 @@ services:
     image: apache/kafka:4.4.0
     profiles: ["kafka"]
     container_name: kafka-2
+    restart: unless-stopped
     ports: ["9094:9094"]
     mem_limit: 768m
     healthcheck: *kafka-health
@@ -97,6 +99,7 @@ services:
     image: apache/kafka:4.4.0
     profiles: ["kafka"]
     container_name: kafka-3
+    restart: unless-stopped
     ports: ["9095:9095"]
     mem_limit: 768m
     healthcheck: *kafka-health
@@ -126,6 +129,7 @@ services:
     image: cassandra:5.0
     profiles: ["cassandra"]
     container_name: cassandra-1
+    restart: unless-stopped
     ports: ["9042:9042"]
     mem_limit: 1792m
     environment: *cassandra-env
@@ -173,9 +177,10 @@ services:
     mem_limit: 2560m
     ports: ["4040:4040"]
     command: ["spark-submit", "--driver-memory", "1g", "/opt/paytanja/streaming/app.py"]
+    # unless-stopped : la pile revient aussi après un redémarrage de Docker ou du PC.
     # Relance automatique si le job s'arrête sur erreur (ex. Kafka injoignable plus de 60 s
     # après une mise en veille) : la reprise depuis le checkpoint est sans perte ni doublon.
-    restart: on-failure
+    restart: unless-stopped
 
   # Conteneur à usage ponctuel : bootstrap, vérifications, évaluation, tests
   #   docker compose run --rm outils python ...
@@ -204,7 +209,7 @@ services:
       - .:/opt/paytanja
     command: ["python", "generateur/producteur.py"]
     stop_grace_period: 40s
-    restart: on-failure
+    restart: unless-stopped
 
   # Client Python léger (injection de fraudes, requête Cassandra, latence)
   client:
@@ -221,16 +226,19 @@ services:
     image: paytanja-python:1.0
     profiles: ["dashboard"]
     container_name: dashboard
-    mem_limit: 384m
+    mem_limit: 640m
     ports: ["8501:8501"]
     environment:
       <<: *paytanja-env
     volumes:
       - .:/opt/paytanja
-    command: ["streamlit", "run", "dashboard/app.py", "--server.port=8501",
-              "--server.address=0.0.0.0", "--server.headless=true",
-              "--browser.gatherUsageStats=false"]
-    restart: on-failure
+      # Lecture seule : Gold et alertes (pyiceberg), offsets du job Spark, historique Airflow
+      - lakehouse:/home/etudiant/lakehouse:ro
+      - checkpoints:/opt/checkpoints:ro
+      - airflow:/opt/airflow:ro
+    working_dir: /opt/paytanja/dashboard        # pour que .streamlit/config.toml soit lu
+    command: ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    restart: unless-stopped
 
   # Batch quotidien : Airflow 3.3 (mode standalone, SQLite) + spark-submit local
   airflow:
