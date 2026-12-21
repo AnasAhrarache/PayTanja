@@ -20,6 +20,7 @@ REGLES = {
     "montant_anormal": ("Montant anormal", "#e76624"),
     "voyage_impossible": ("Voyage impossible", "#00a888"),
     "commercant_risque": ("Commerçant à risque", "#d28e05"),
+    "rafale_adaptative": ("Rafale adaptative", "#e24d8b"),
 }
 
 

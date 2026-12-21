@@ -1,6 +1,7 @@
 """Tests unitaires des règles à état (sans Spark)."""
 from commun.referentiel import VILLES
-from streaming.regles import etat_vide, traiter_carte
+from streaming.regles import (etat_vide, rafale_adaptative, rapport_rafale, rapport_voyage, score,
+                              seuil_rafale, traiter_carte)
 
 T0 = 1_800_000_000_000  # ms
 
@@ -80,3 +81,54 @@ def test_purge_de_l_etat():
     etat, _ = traiter_carte(etat_vide(), [tx(i, i) for i in range(3)])
     etat, _ = traiter_carte(etat, [tx(9, 3600)])
     assert [e[1] for e in etat["evts"]] == ["t9"]
+
+
+# ------------------------------------------------------------------ rafale adaptative et scores
+def alertes_adaptatives(lots, seuil):
+    etat, sortie = etat_vide(), []
+    for lot in lots:
+        etat, res = traiter_carte(etat, lot)
+        sortie += [r["tx_id"] for r in res if rafale_adaptative(r["nb_1min"], r["nb_1min_prec"], seuil)]
+    return sortie
+
+
+def test_adaptative_identique_a_la_regle_fixe_au_seuil_de_l_enonce():
+    # deux épisodes, traités en un ou plusieurs micro-batchs : mêmes alertes que le drapeau d'épisode
+    evts = [tx(i, i * 4) for i in range(9)] + [tx(100 + i, 600 + i) for i in range(7)]
+    _, res = traiter_carte(etat_vide(), evts)
+    attendu = [r["tx_id"] for r in res if r["rafale"]]
+    assert attendu == ["t5", "t105"]
+    assert alertes_adaptatives([evts], 5) == attendu
+    assert alertes_adaptatives([[e] for e in evts], 5) == attendu
+
+
+def test_adaptative_attend_le_seuil_de_la_carte():
+    evts = [tx(i, i * 2) for i in range(12)]
+    assert alertes_adaptatives([evts], 8.4) == ["t8"]          # la 9e transaction dépasse 8,4
+    assert alertes_adaptatives([evts[:8]], 8.4) == []
+
+
+def test_seuil_jamais_sous_celui_de_l_enonce():
+    assert seuil_rafale(1.0, 0.1) == 5.0
+    assert seuil_rafale(4.0, 1.8, k=2.5) == 8.5
+
+
+def test_score_borne_et_croissant():
+    v = [score(x) for x in (0.5, 1, 1.5, 2, 10, 1000)]
+    assert v[0] == v[1] == 0.5 and v[3] == 0.75 and v == sorted(v) and v[-1] <= 1
+
+
+def test_score_rafale_rapide_superieur_a_rafale_lente():
+    assert score(rapport_rafale(10, 5)) > 0.9 > 0.65 > score(rapport_rafale(55, 5))
+    assert rapport_rafale(0, 5) > 1                            # pas de division par zéro
+
+
+def test_rapport_voyage_vaut_1_a_la_limite_de_la_regle():
+    assert abs(rapport_voyage(300, 1800) - 1) < 1e-9
+    assert rapport_voyage(689, 60) > 60
+
+
+def test_etat_d_une_version_anterieure_accepte():
+    ancien = {"evts": [], "rafale_en_cours": False, "voyage_fin_ms": 0}      # checkpoint sans nb_prec
+    _, res = traiter_carte(ancien, [tx(1, 0)])
+    assert res[0]["nb_1min_prec"] == 0

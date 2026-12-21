@@ -24,7 +24,8 @@ def detail(a: dict) -> str:
     if a["regle"] == "montant_anormal":
         return f"{n(i.get('ratio'), 1)} fois la moyenne ({n(i.get('moyenne_carte'), 0)} MAD)"
     if a["regle"].startswith("rafale"):
-        return f"{i.get('nb_transactions_1min')} paiements en 1 min"
+        seuil = f" (seuil {n(i['seuil'], 1)})" if a["regle"] == "rafale_adaptative" and "seuil" in i else ""
+        return f"{i.get('nb_transactions_1min')} paiements en 1 min{seuil}"
     if a["regle"] == "voyage_impossible":
         return f"{i.get('ville_precedente')} → {a['ville']}, {n(i.get('distance_km'), 0)} km en {style.duree(i.get('ecart_s'))}"
     return i.get("motif", "")

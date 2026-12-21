@@ -7,8 +7,8 @@ indépendantes, chacune avec son checkpoint :
        - opérateur à état applyInPandasWithState par carte_id (rafale + voyage impossible),
          en event time avec watermark, mode `update` -> l'alerte part dès la transaction
          fautive, sans attendre la fin d'une fenêtre ;
-       - foreachBatch : jointure flux-table statique avec Gold (moyenne par carte, relue
-         quand un nouveau snapshot est publié) + liste de surveillance des commerçants.
+       - foreachBatch : jointure flux-table statique avec Gold (montant moyen et seuil de
+         rafale de chaque carte, relus quand un nouveau snapshot est publié) + liste de surveillance des commerçants.
          À ~25 tx/s un micro-batch fait ~25-50 lignes : on le collecte sur le driver
          (un seul job Spark) et on applique les deux règles sans état en mémoire, puis on
          publie avec un producteur Kafka idempotent. À fort débit, on garderait ces deux
@@ -39,7 +39,8 @@ from commun.horloge import HorlogeMonotone  # noqa: E402
 from commun.referentiel import FICHIER_SURVEILLANCE  # noqa: E402
 from commun.tables import BRONZE_ALERTES, BRONZE_TX, GOLD_MOYENNE, creer_tables  # noqa: E402
 from streaming import cassandra_sink  # noqa: E402
-from streaming.regles import FENETRE_VOYAGE_MS, etat_vide, traiter_carte  # noqa: E402
+from streaming.regles import (FENETRE_VOYAGE_MS, SEUIL_RAFALE, etat_vide, rafale_adaptative,  # noqa: E402
+                              rapport_rafale, rapport_voyage, score, traiter_carte)
 
 BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "kafka-1:19092,kafka-2:19092,kafka-3:19092")
 CHECKPOINTS = os.environ.get("CHECKPOINTS", "/opt/checkpoints")
@@ -78,7 +79,8 @@ SORTIE_ETAT = StructType([
     StructField("lat", DoubleType()), StructField("lon", DoubleType()),
     StructField("commercant_id", StringType()), StructField("ts", TimestampType()),
     StructField("kafka_ts", TimestampType()),
-    StructField("nb_1min", IntegerType()), StructField("rafale", BooleanType()),
+    StructField("nb_1min", IntegerType()), StructField("nb_1min_prec", IntegerType()),
+    StructField("duree_6tx_s", DoubleType()), StructField("rafale", BooleanType()),
     StructField("voyage", BooleanType()), StructField("voyage_ville_precedente", StringType()),
     StructField("voyage_distance_km", DoubleType()), StructField("voyage_ecart_s", DoubleType()),
 ])
@@ -146,13 +148,15 @@ class ReferenceGold:
     vérifie toutes les PERIODE_CONTROLE_GOLD_S secondes l'identifiant du dernier snapshot
     Iceberg de la table Gold ; s'il a changé (batch nocturne publié), on relit la table.
     Coût : une lecture de métadonnées par minute. La table (500 cartes) est gardée en
-    mémoire du driver sous forme de dictionnaire carte_id -> montant moyen.
+    mémoire du driver sous forme de dictionnaires : carte_id -> montant moyen, et
+    carte_id -> seuil de rafale (règle adaptative).
     """
 
     def __init__(self, spark: SparkSession):
         self.spark = spark
         self.snapshot = None
         self.moyennes: dict[str, float] | None = None
+        self.seuils: dict[str, float] = {}
         self.dernier_controle = 0.0
 
     def _snapshot_courant(self):
@@ -169,21 +173,32 @@ class ReferenceGold:
             self.dernier_controle = time.monotonic()
             snap = self._snapshot_courant()
             if snap is not None and snap != self.snapshot:
-                lignes = self.spark.table(GOLD_MOYENNE).select("carte_id", "montant_moyen").collect()
-                self.moyennes = {r.carte_id: r.montant_moyen for r in lignes if r.montant_moyen}
+                lignes = [r.asDict() for r in self.spark.table(GOLD_MOYENNE).collect()]
+                self.moyennes = {r["carte_id"]: r["montant_moyen"] for r in lignes if r["montant_moyen"]}
+                # Absent d'une table écrite par une version antérieure du batch : variante inactive
+                self.seuils = {r["carte_id"]: r["seuil_rafale"] for r in lignes if r.get("seuil_rafale")}
                 self.snapshot = snap
-                log(f"Gold (moyenne par carte) rechargé : snapshot {snap}, {len(self.moyennes)} cartes")
+                log(f"Gold (moyenne par carte) rechargé : snapshot {snap}, {len(self.moyennes)} cartes, "
+                    f"{sum(s > SEUIL_RAFALE for s in self.seuils.values())} seuils de rafale au-dessus de {SEUIL_RAFALE}")
         return self.moyennes
 
 
+def alerte_rafale(base: dict, r, regle: str, seuil: float) -> dict:
+    return {**base, "regle": regle, "score": score(rapport_rafale(r.duree_6tx_s, seuil)),
+            "details": json.dumps({"nb_transactions_1min": int(r.nb_1min), "seuil": seuil,
+                                   "duree_6tx_s": round(r.duree_6tx_s, 1)})}
+
+
 def construire_alertes(lot: pd.DataFrame, moyennes: dict[str, float] | None,
-                       surveilles: dict[str, str]) -> list[dict]:
+                       surveilles: dict[str, str], seuils: dict[str, float] | None = None) -> list[dict]:
     """Alertes d'un micro-batch : une alerte par transaction et par règle déclenchée.
 
     `lot` = sortie de l'opérateur à état (une ligne par transaction, avec les indicateurs
     rafale/voyage déjà calculés en event time). Les deux règles sans état (montant,
     commerçant) sont des recherches dans des tables de référence en mémoire.
-    Score : 1 quand une règle déterministe se déclenche (suffisant selon l'énoncé).
+    Score gradué dans [0,5 ; 1[ (streaming.regles.score) selon le dépassement du seuil :
+    ratio montant/moyenne, cadence de la rafale, vitesse du voyage. L'appartenance à la liste de
+    surveillance est binaire : score 1.
     """
     alertes = []
     for r in lot.itertuples(index=False):
@@ -191,13 +206,18 @@ def construire_alertes(lot: pd.DataFrame, moyennes: dict[str, float] | None,
                 "montant": float(r.montant), "ville": r.ville, "commercant_id": r.commercant_id}
         moy = moyennes.get(r.carte_id) if moyennes else None
         if moy and r.montant > FACTEUR_MONTANT * moy:
-            alertes.append({**base, "regle": "montant_anormal", "details": json.dumps(
+            alertes.append({**base, "regle": "montant_anormal", "score": score(r.montant / moy / FACTEUR_MONTANT),
+                            "details": json.dumps(
                 {"moyenne_carte": round(moy, 2), "ratio": round(r.montant / moy, 1)})})
         if r.rafale:
-            alertes.append({**base, "regle": "rafale",
-                            "details": json.dumps({"nb_transactions_1min": int(r.nb_1min)})})
+            alertes.append(alerte_rafale(base, r, "rafale", SEUIL_RAFALE))
+        seuil = (seuils or {}).get(r.carte_id)
+        if seuil and rafale_adaptative(r.nb_1min, r.nb_1min_prec, seuil):
+            alertes.append(alerte_rafale(base, r, "rafale_adaptative", seuil))
         if r.voyage:
-            alertes.append({**base, "regle": "voyage_impossible", "details": json.dumps(
+            alertes.append({**base, "regle": "voyage_impossible",
+                            "score": score(rapport_voyage(r.voyage_distance_km, r.voyage_ecart_s)),
+                            "details": json.dumps(
                 {"ville_precedente": r.voyage_ville_precedente, "distance_km": r.voyage_distance_km,
                  "ecart_s": r.voyage_ecart_s}, ensure_ascii=False)})
         if r.commercant_id in surveilles:
@@ -232,7 +252,7 @@ def demarrer_detection(spark: SparkSession):
         pdf = lot.toPandas()
         if pdf.empty:
             return
-        alertes = construire_alertes(pdf, gold.obtenir(), surveilles)
+        alertes = construire_alertes(pdf, gold.obtenir(), surveilles, gold.seuils)
         instant = horloge.maintenant()
         ts_alerte, ts_alerte_ms = iso_ms(instant.replace(tzinfo=None)), int(instant.timestamp() * 1000)
         for a in alertes:
