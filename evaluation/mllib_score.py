@@ -29,7 +29,7 @@ from pyspark.sql import functions as F  # noqa: E402
 from pyspark.sql.window import Window  # noqa: E402
 
 from commun.referentiel import charger_liste_surveillance  # noqa: E402
-from commun.tables import GOLD_MOYENNE, REGLES, SILVER_TX  # noqa: E402
+from commun.tables import GOLD_MOYENNE, REGLES_ENONCE, SILVER_TX  # noqa: E402
 
 VARIABLES = ["ratio_moyenne", "nb_1min", "nb_20s", "dist_prec_km", "vitesse_kmh",
              "commercant_surveille", "heure", "log_montant"]
@@ -61,7 +61,7 @@ def preparer(spark, depuis):
           .withColumn("heure", F.col("heure").cast("double"))
           .withColumn("log_montant", F.log1p("montant"))
           .withColumn("label", F.col("fraude_injectee").cast("double"))
-          .withColumn("alerte_regles", F.greatest(*[F.col(f"alerte_{r}") for r in REGLES]).cast("double")))
+          .withColumn("alerte_regles", F.greatest(*[F.col(f"alerte_{r}") for r in REGLES_ENONCE]).cast("double")))
     return df
 
 

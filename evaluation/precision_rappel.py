@@ -26,23 +26,69 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pyspark.sql import SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
 
-from commun.tables import REGLES, SILVER_TX  # noqa: E402
+from commun.tables import BRONZE_ALERTES, REGLES, REGLES_ENONCE, SCENARIO, SILVER_TX  # noqa: E402
 
 
-def evaluer(spark, depuis: str | None, jusqu_a: str | None = None) -> dict:
+SEUILS_SCORE = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
+SEUIL_CONSEILLE = 0.85     # choisi sur les données du 16 décembre, pas sur celles évaluées
+
+
+def compter(s, alerte, positif) -> dict:
+    """Matrice de confusion au niveau transaction."""
+    positif = F.coalesce(positif, F.lit(False))
+    m = s.agg(F.sum((alerte & positif).cast("long")).alias("vp"), F.sum((alerte & ~positif).cast("long")).alias("fp"),
+              F.sum((~alerte & positif).cast("long")).alias("fn"), F.sum((~alerte & ~positif).cast("long")).alias("vn")
+              ).collect()[0].asDict()
+    m = {k: int(v or 0) for k, v in m.items()}
+    m["precision"] = round(m["vp"] / (m["vp"] + m["fp"]), 4) if m["vp"] + m["fp"] else None
+    m["rappel"] = round(m["vp"] / (m["vp"] + m["fn"]), 4) if m["vp"] + m["fn"] else None
+    return m
+
+
+def courbe_score(spark, s) -> dict:
+    """Précision et rappel (par épisode) de chaque règle quand on ne garde que les alertes dont
+    le score atteint un seuil."""
+    alertes = (spark.table(BRONZE_ALERTES).select("tx_id", "regle", "score")
+               .join(s.select("tx_id", "type_fraude", "scenario_id"), "tx_id").cache())
+    injectes = {r["type_fraude"]: r["n"] for r in s.where("type_fraude IS NOT NULL").groupBy("type_fraude")
+                .agg(F.countDistinct("scenario_id").alias("n")).collect()}
+    courbe = {}
+    for r in REGLES:
+        vrai = F.col("type_fraude") == SCENARIO[r]
+        colonnes = []
+        for i, q in enumerate(SEUILS_SCORE):
+            garde = F.col("score") >= q
+            colonnes += [F.sum(garde.cast("long")).alias(f"n{i}"),
+                         F.sum((garde & F.coalesce(vrai, F.lit(False))).cast("long")).alias(f"v{i}"),
+                         F.countDistinct(F.when(garde & vrai, F.col("scenario_id"))).alias(f"e{i}")]
+        x = alertes.where(F.col("regle") == r).agg(*colonnes).collect()[0]
+        n_ep = injectes.get(SCENARIO[r], 0)
+        courbe[r] = [{"seuil": q, "alertes": int(x[f"n{i}"] or 0),
+                      "precision": round(x[f"v{i}"] / x[f"n{i}"], 4) if x[f"n{i}"] else None,
+                      "rappel_episodes": round(x[f"e{i}"] / n_ep, 4) if n_ep else None}
+                     for i, q in enumerate(SEUILS_SCORE)]
+    alertes.unpersist()
+    return courbe
+
+
+def evaluer(spark, depuis: str | None, jusqu_a: str | None = None, a_partir_de: str | None = None) -> dict:
     s = spark.table(SILVER_TX)
     if depuis:
         s = s.where(F.col("jour") >= F.lit(depuis).cast("date"))
     if jusqu_a:
         s = s.where(F.col("jour") <= F.lit(jusqu_a).cast("date"))
+    if a_partir_de:                        # après la publication des seuils appris, par exemple
+        s = s.where(F.col("ts") >= F.lit(a_partir_de).cast("timestamp"))
     # Par défaut on n'évalue que les jours du flux temps réel (à partir d'aujourd'hui) :
     # l'historique de bootstrap n'est pas passé par les règles.
+    for r in REGLES:                       # colonne vide sur les jours antérieurs à la règle
+        s = s.withColumn(f"alerte_{r}", F.coalesce(F.col(f"alerte_{r}"), F.lit(False)))
     s = s.cache()
     resultats = {"transactions": s.count(), "fraudes_injectees_tx": s.where("fraude_injectee").count(),
                  "regles": {}}
     for r in REGLES:
         a = F.col(f"alerte_{r}")
-        pos = F.col("type_fraude") == r
+        pos = F.col("type_fraude") == SCENARIO[r]
         m = s.agg(
             F.sum((a & pos).cast("long")).alias("vp"),
             F.sum((a & ~F.coalesce(pos, F.lit(False))).cast("long")).alias("fp"),
@@ -66,15 +112,15 @@ def evaluer(spark, depuis: str | None, jusqu_a: str | None = None) -> dict:
         resultats["regles"][r] = m
 
     # Toutes règles confondues : une transaction est « alertée » si au moins une règle l'a signalée
-    une = F.greatest(*[F.col(f"alerte_{r}") for r in REGLES])
-    g = s.agg(F.sum((une & F.col("fraude_injectee")).cast("long")).alias("vp"),
-              F.sum((une & ~F.col("fraude_injectee")).cast("long")).alias("fp"),
-              F.sum((~une & F.col("fraude_injectee")).cast("long")).alias("fn"),
-              F.sum((~une & ~F.col("fraude_injectee")).cast("long")).alias("vn")).collect()[0].asDict()
-    g = {k: int(v or 0) for k, v in g.items()}
-    g["precision"] = round(g["vp"] / (g["vp"] + g["fp"]), 4) if g["vp"] + g["fp"] else None
-    g["rappel"] = round(g["vp"] / (g["vp"] + g["fn"]), 4) if g["vp"] + g["fn"] else None
-    resultats["toutes_regles"] = g
+    une = F.greatest(*[F.col(f"alerte_{r}") for r in REGLES_ENONCE])
+    resultats["toutes_regles"] = compter(s, une, F.col("fraude_injectee"))
+
+    # Même ensemble de règles, en remplaçant la rafale de l'énoncé par la variante adaptative
+    variante = [r for r in REGLES if r != "rafale"]
+    resultats["toutes_regles_adaptative"] = compter(
+        s, F.greatest(*[F.col(f"alerte_{r}") for r in variante]), F.col("fraude_injectee"))
+    resultats["courbe_score"] = courbe_score(spark, s)
+    resultats["seuil_score_conseille"] = SEUIL_CONSEILLE
 
     # Sensibilité de la règle rafale au seuil (analyse critique) : nombre de transactions de la
     # même carte dans la minute précédente, calculé en batch sur Silver.
@@ -100,7 +146,7 @@ def evaluer(spark, depuis: str | None, jusqu_a: str | None = None) -> dict:
 
 def en_markdown(res: dict, periode: str) -> str:
     noms = {"montant_anormal": "Montant anormal", "rafale": "Rafale",
-            "voyage_impossible": "Voyage impossible", "commercant_risque": "Commerçant à risque"}
+            "voyage_impossible": "Voyage impossible", "commercant_risque": "Commerçant à risque", "rafale_adaptative": "Rafale adaptative"}
     l = [f"# Évaluation des règles ({periode})", "",
          f"Transactions évaluées : {res['transactions']} — transactions frauduleuses injectées : "
          f"{res['fraudes_injectees_tx']}", "",
@@ -123,6 +169,15 @@ def en_markdown(res: dict, periode: str) -> str:
     for x in res["sensibilite_rafale"]:
         l.append(f"| {x['seuil_plus_de']} | {x['tx_au_dessus']} | {x['dont_rafale_injectee']} | "
                  f"{pct(x['precision_tx'])} | {pct(x['rappel_episodes'])} |")
+    v = res["toutes_regles_adaptative"]
+    l += ["", "Toutes règles, avec la rafale adaptative à la place de la règle fixe : "
+          f"précision {pct(v['precision'])}, rappel {pct(v['rappel'])}.", "",
+          "Filtrage des alertes de rafale par score minimal :", "",
+          "| Score minimal | Fixe : alertes | Précision | Rappel (épisodes) | Adaptative : alertes | Précision | Rappel (épisodes) |",
+          "|---:|---:|---:|---:|---:|---:|---:|"]
+    for a, b in zip(res["courbe_score"]["rafale"], res["courbe_score"]["rafale_adaptative"]):
+        l.append(f"| {a['seuil']} | {a['alertes']} | {pct(a['precision'])} | {pct(a['rappel_episodes'])} | "
+                 f"{b['alertes']} | {pct(b['precision'])} | {pct(b['rappel_episodes'])} |")
     return "\n".join(l) + "\n"
 
 
@@ -130,12 +185,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--depuis", default=None, help="premier jour évalué (défaut : aujourd'hui)")
     ap.add_argument("--jusqu-a", default=None)
+    ap.add_argument("--a-partir-de", default=None, help="instant UTC de début, ex. '2026-12-21 16:00:00'")
     ap.add_argument("--sortie", default="docs/resultats/evaluation.md")
     args = ap.parse_args()
     spark = SparkSession.builder.appName("evaluation").getOrCreate()
     depuis = args.depuis or spark.sql("SELECT current_date()").collect()[0][0].isoformat()
-    res = evaluer(spark, depuis, args.jusqu_a)
-    md = en_markdown(res, f"depuis le {depuis}")
+    res = evaluer(spark, depuis, args.jusqu_a, args.a_partir_de)
+    md = en_markdown(res, f"depuis le {args.a_partir_de + ' UTC' if args.a_partir_de else depuis}")
     print(md)
     os.makedirs(os.path.dirname(args.sortie), exist_ok=True)
     with open(args.sortie, "w", encoding="utf-8") as f:
