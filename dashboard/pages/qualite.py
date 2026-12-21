@@ -9,8 +9,16 @@ C_PRECISION, C_RAPPEL = style.ACCENT, "#cfd6e6"      # neutres : les autres coul
 ev = sources.essayer("L'évaluation (docs/resultats/evaluation.json)", sources.resultat_json, "evaluation.json")
 if ev:
     st.caption(f"Évaluation sur {n(ev['transactions'])} transactions, dont {n(ev['fraudes_injectees_tx'])} frauduleuses "
-               "(vérité terrain du générateur, jamais lue par les règles). Recalculer avec `.\\run.ps1 evaluer`.")
+               "(vérité terrain du générateur, jamais lue par les règles). Recalculer avec **.\\run.ps1 evaluer**.")
     regles = [r for r in style.REGLES if r in ev["regles"]]
+    v = ev.get("toutes_regles_adaptative")
+    if v:
+        t = ev["toutes_regles"]
+        style.kpis([
+            dict(label="Précision, règles de l'énoncé", valeur=pct(t["precision"]), detail="les quatre règles réunies"),
+            dict(label="Précision, rafale adaptative", valeur=pct(v["precision"]), detail="à la place de la rafale fixe"),
+            dict(label="Fausses alertes, règles de l'énoncé", valeur=n(t["fp"]), detail=f"rappel par transaction : {pct(t['rappel'])}"),
+            dict(label="Fausses alertes, rafale adaptative", valeur=n(v["fp"]), detail=f"rappel par transaction : {pct(v['rappel'])}")])
     g, d = st.columns([1.2, 1])
     with style.panneau("qua7", g):
         style.titre("Précision et rappel par règle", "Rappel par épisode : une rafale de 8 paiements compte une fois")

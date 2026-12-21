@@ -24,7 +24,7 @@ if saisie[:1].upper() == "C" and saisie[1:].isdigit():
     try:
         carte = pseudonymiser(saisie.upper(), cle_depuis_env())
         if carte != saisie.upper():
-            st.caption(f"{saisie.upper()} correspond au pseudonyme `{carte}`.")
+            st.caption(f"{saisie.upper()} correspond au pseudonyme **{carte}**.")
     except Exception as e:
         st.error(f"Clé de pseudonymisation absente : saisir directement le pseudonyme. ({e})")
         st.stop()

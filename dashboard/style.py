@@ -98,7 +98,7 @@ h1,h2,h3 {{letter-spacing:-.01em;}}
 .pt-badge i {{width:8px; height:8px; border-radius:2px;}}
 .pt-titre {{font-size:1rem; font-weight:650; color:{TEXTE};}}
 .pt-sous {{font-size:.82rem; color:{DISCRET}; margin-bottom:.2rem;}}
-.pt-table {{overflow:auto; border:1px solid {BORDURE}; border-radius:12px; background:{SURFACE};}}
+.pt-table {{overflow:auto; border:1px solid {BORDURE}; border-radius:12px; background:{SURFACE}; margin-bottom:.9rem;}}
 .pt-table table {{width:100%; border-collapse:collapse; font-size:.84rem; margin:0;}}
 .pt-table th {{position:sticky; top:0; background:#1a2336; color:{DISCRET}; font-weight:500; text-align:left;
   padding:.55rem .6rem; border:0; white-space:nowrap; z-index:1;}}
@@ -201,6 +201,8 @@ def figure(hauteur: int = 300, **mise_en_page) -> go.Figure:
 
 
 def tracer(f: go.Figure, cle: str) -> None:
+    f.update_xaxes(title_font=dict(color=DISCRET, size=12))
+    f.update_yaxes(title_font=dict(color=DISCRET, size=12))
     st.plotly_chart(f, use_container_width=True, key=cle, theme=None,
                     config={"displayModeBar": False, "scrollZoom": False})
 

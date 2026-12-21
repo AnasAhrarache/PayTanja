@@ -148,7 +148,7 @@ def graphiques():
         f.update_xaxes(type="category", nticks=8)
         style.tracer(f, "aires")
     with style.panneau("tem17", d):
-        style.titre("Activité par ville", "Taille : volume de transactions. Couleur : nombre d'alertes. Arcs : voyages impossibles")
+        style.titre("Activité par ville", "Taille : transactions. Couleur : alertes. Arcs : voyages")
         vt, va = Counter(x[2] for x in tx), Counter(a["ville"] for a in alertes)
         f = style.carte_maroc(400)
         for a in [a for a in alertes if a["regle"] == "voyage_impossible"][-12:]:
@@ -194,7 +194,8 @@ def fil_alertes():
         c = st.columns([2.2, 1.6, 1.2, .8], vertical_alignment="bottom")
         regles = c[0].multiselect("Règles", list(style.REGLES), format_func=style.nom_regle, placeholder="Toutes", key="f_regles")
         villes = c[1].multiselect("Villes", list(VILLES), placeholder="Toutes", key="f_villes")
-        score = c[2].slider("Score minimal", 0.0, 1.0, 0.0, .05, key="f_score")
+        score = c[2].select_slider("Score minimal", [i / 20 for i in range(21)], 0.0, key="f_score",
+                                   format_func=lambda x: style.nombre(x, 2))
         if c[3].toggle("Figer", key="figer"):
             alertes = st.session_state.setdefault("alertes_figees", etat.copie()[1])
         else:
