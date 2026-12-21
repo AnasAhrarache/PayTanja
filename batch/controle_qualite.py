@@ -10,8 +10,10 @@ villes valides (référentiel), coordonnées cohérentes avec la ville.
   spark-submit batch/controle_qualite.py --date 2026-12-11
 """
 import argparse
+import json
 import os
 import sys
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -49,7 +51,19 @@ def controler(spark: SparkSession, jour: str) -> list[str]:
         erreurs.append(f"{n} coordonnées incohérentes avec la ville")
     print(f"Contrôle qualité {jour} : {nb} transactions examinées")
     tx.unpersist()
+    enregistrer(jour, nb, erreurs)
     return erreurs
+
+
+def enregistrer(jour: str, nb: int, erreurs: list[str]) -> None:
+    """Résultat du dernier contrôle, affiché par le tableau de bord (page Indicateurs)."""
+    dossier = os.path.join(os.environ.get("LAKEHOUSE", "/home/etudiant/lakehouse"), "etat")
+    os.makedirs(dossier, exist_ok=True)
+    temporaire = os.path.join(dossier, "controle_qualite.json.tmp")
+    with open(temporaire, "w", encoding="utf-8") as f:
+        json.dump({"jour": jour, "transactions": nb, "ok": not erreurs, "erreurs": erreurs,
+                   "quand": datetime.now(timezone.utc).isoformat()}, f, ensure_ascii=False)
+    os.replace(temporaire, temporaire[:-4])          # remplacement atomique
 
 
 if __name__ == "__main__":
